@@ -1,0 +1,66 @@
+{
+  "name": "livets",
+  "displayName": "livets",
+  "description": "Live inline values for TypeScript katas: top-level expressions, console.log and //? markers as ghost text.",
+  "version": "0.0.1",
+  "publisher": "alfredoperez",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alfredoperez/livets.git"
+  },
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onLanguage:typescript"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "livets.toggle",
+        "title": "livets: turn on/off"
+      },
+      {
+        "command": "livets.enableForFile",
+        "title": "livets: turn on for this file"
+      }
+    ],
+    "configuration": {
+      "title": "livets",
+      "properties": {
+        "livets.fileRegex": {
+          "type": "string",
+          "default": "coding-practice.*\\.ts$",
+          "description": "livets runs on files whose full path matches this regular expression."
+        },
+        "livets.debounceMs": {
+          "type": "number",
+          "default": 400,
+          "minimum": 0,
+          "description": "Milliseconds to wait after the last edit before re-running the file."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "package": "npm run build && vsce package",
+    "vscode:prepublish": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "~1.95.0",
+    "@vscode/vsce": "4.1.0",
+    "esbuild": "^0.28.2",
+    "typescript": "~5.9.3",
+    "vitest": "^3.2.7"
+  }
+}
