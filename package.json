@@ -2,7 +2,7 @@
   "name": "livets",
   "displayName": "livets",
   "description": "Live inline values for TypeScript katas: top-level expressions, console.log and //? markers as ghost text.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publisher": "alfredoperez",
   "license": "MIT",
   "repository": {

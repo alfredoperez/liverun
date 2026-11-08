@@ -1,7 +1,9 @@
 import * as vscode from 'vscode';
+import { Decorations } from './decorations';
 import { type Results, type RunOutcome, Runner, TIMEOUT_MS, resolveNodePath, valueLineCount } from './runner';
 
 const ENABLED_KEY = 'livets.enabled';
+const STALE_AFTER_MS = 150;
 
 type Status =
   | { kind: 'idle' }
@@ -30,7 +32,8 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   item.command = 'livets.toggle';
-  context.subscriptions.push(item);
+  const decorations = new Decorations();
+  context.subscriptions.push(item, decorations);
 
   const config = () => vscode.workspace.getConfiguration('livets');
 
@@ -49,6 +52,11 @@ export function activate(context: vscode.ExtensionContext): void {
   };
 
   const render = (): void => {
+    for (const editor of vscode.window.visibleTextEditors) {
+      const s = enabled && inScope(editor.document) ? states.get(editor.document.uri.toString()) : undefined;
+      if (s) decorations.render(editor, s);
+      else decorations.clear(editor);
+    }
     const doc = vscode.window.activeTextEditor?.document;
     if (!inScope(doc)) {
       item.hide();
@@ -71,10 +79,15 @@ export function activate(context: vscode.ExtensionContext): void {
       render();
       return;
     }
-    s.stale = true;
     s.status = { kind: 'running' };
     render();
+    // Dim only runs you can notice; a 60 ms run should not flash the values on every pause.
+    const dim = setTimeout(() => {
+      s.stale = true;
+      render();
+    }, STALE_AFTER_MS);
     const out = await runner.run({ file: doc.uri.fsPath, source: doc.getText(), nodePath });
+    clearTimeout(dim);
     apply(s, out);
     render();
   };
@@ -119,6 +132,7 @@ export function activate(context: vscode.ExtensionContext): void {
       runActive();
     }),
     vscode.window.onDidChangeActiveTextEditor(runActive),
+    vscode.window.onDidChangeVisibleTextEditors(render),
     vscode.workspace.onDidChangeTextDocument((e) => {
       if (!enabled || e.contentChanges.length === 0 || !inScope(e.document)) return;
       schedule(e.document, Math.max(0, config().get<number>('debounceMs', 400)));
