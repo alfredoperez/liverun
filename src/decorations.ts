@@ -15,10 +15,13 @@ const SMALL = 'none; font-size: 11px';
 const DIM = '; opacity: 0.4';
 const MARGIN = '0 0 0 1.2em';
 
+// The value is a `before` on a zero-width range at the end of the line, and the labels that
+// follow it (hit count, "from the last run") are `after`s on the same range. At one spot VS Code
+// draws every `before` ahead of every `after`, so the order holds whichever type was made first.
 const value = (dim: boolean): vscode.DecorationRenderOptions => ({
-  after: { fontWeight: 'bold', margin: MARGIN, textDecoration: PILL + (dim ? DIM : '') },
-  dark: { after: { color: '#FFCC33', backgroundColor: 'rgba(255, 204, 51, 0.10)' } },
-  light: { after: { color: '#B37700', backgroundColor: 'rgba(255, 204, 51, 0.18)' } },
+  before: { fontWeight: 'bold', margin: MARGIN, textDecoration: PILL + (dim ? DIM : '') },
+  dark: { before: { color: '#FFCC33', backgroundColor: 'rgba(255, 204, 51, 0.10)' } },
+  light: { before: { color: '#B37700', backgroundColor: 'rgba(255, 204, 51, 0.18)' } },
 });
 
 const count = (dim: boolean): vscode.DecorationRenderOptions => ({
@@ -35,7 +38,13 @@ export interface View {
 }
 
 export class Decorations implements vscode.Disposable {
-  // Created in render order: for two `after`s at one spot VS Code keeps this order.
+  private readonly count = vscode.window.createTextEditorDecorationType(count(false));
+  private readonly countStale = vscode.window.createTextEditorDecorationType(count(true));
+  private readonly note = vscode.window.createTextEditorDecorationType({
+    after: { margin: '0 0 0 8px', textDecoration: SMALL },
+    dark: { after: { color: '#8B949E' } },
+    light: { after: { color: '#6E7681' } },
+  });
   private readonly value = vscode.window.createTextEditorDecorationType(value(false));
   private readonly valueStale = vscode.window.createTextEditorDecorationType(value(true));
   private readonly error = vscode.window.createTextEditorDecorationType({
@@ -48,13 +57,6 @@ export class Decorations implements vscode.Disposable {
     after: { margin: MARGIN, textDecoration: SMALL },
     dark: { after: { color: '#FF8A80' } },
     light: { after: { color: '#C62828' } },
-  });
-  private readonly count = vscode.window.createTextEditorDecorationType(count(false));
-  private readonly countStale = vscode.window.createTextEditorDecorationType(count(true));
-  private readonly note = vscode.window.createTextEditorDecorationType({
-    after: { margin: '0 0 0 8px', textDecoration: SMALL },
-    dark: { after: { color: '#8B949E' } },
-    light: { after: { color: '#6E7681' } },
   });
 
   private readonly all = [this.value, this.valueStale, this.error, this.compile, this.count, this.countStale, this.note];
@@ -83,7 +85,7 @@ export class Decorations implements vscode.Disposable {
         continue;
       }
       const hover = new vscode.MarkdownString(hoverMarkdown(r.values, r.count));
-      values.push({ range: at, hoverMessage: hover, renderOptions: { after: { contentText: r.values[r.values.length - 1] } } });
+      values.push({ range: at, hoverMessage: hover, renderOptions: { before: { contentText: r.values[r.values.length - 1] } } });
       if (r.count > 1) {
         counts.push({ range: at, renderOptions: { after: { contentText: hitLabel(r.values, r.count) } } });
       }
