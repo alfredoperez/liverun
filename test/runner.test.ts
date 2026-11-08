@@ -1,0 +1,159 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import {
+  MAX_VALUES_PER_LINE,
+  Runner,
+  firstStderrLine,
+  needsTypeTransform,
+  parseCompileError,
+  parseOutput,
+  resolveNodePath,
+  tempPathFor,
+  valueLineCount,
+} from '../src/runner';
+
+const ENUM_STDERR = `file:///k/.livets-kata.mts:1
+enum C { A, B }
+^^^^^^^^^^^^^^^
+
+SyntaxError [ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX]: TypeScript enum is not supported in strip-only mode
+    at parseTypeScript (node:internal/modules/typescript:57:40) {
+  code: 'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX'
+}`;
+
+const SYNTAX_STDERR = `node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+file:///k/.livets-kata.mts:2
+words.map((w) => w.toUpperCase();
+                                ^
+
+SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: Expected ',', got ';'
+    at parseTypeScript (node:internal/modules/typescript:61:36)`;
+
+describe('parseOutput', () => {
+  it('groups hits by line, in order, and counts repeats', () => {
+    const p = parseOutput('{"line":3,"value":"1"}\n{"line":3,"value":"5"}\n{"line":8,"value":"✅ 2"}\n');
+    expect(p.results.get(3)).toEqual({ values: ['1', '5'], count: 2 });
+    expect(p.results.get(8)).toEqual({ values: ['✅ 2'], count: 1 });
+    expect(valueLineCount(p.results)).toBe(2);
+  });
+
+  it('records an error on its line and keeps earlier values', () => {
+    const p = parseOutput('{"line":4,"value":"\\"Lima\\""}\n{"line":5,"error":"TypeError: boom"}\n');
+    expect(p.results.get(4)).toEqual({ values: ['"Lima"'], count: 1 });
+    expect(p.results.get(5)).toEqual({ error: 'TypeError: boom' });
+    expect(p.error).toEqual({ line: 5, message: 'TypeError: boom' });
+  });
+
+  it('copes with lines split across chunks and ignores junk', () => {
+    const p = parseOutput('');
+    p.push('{"line":1,"va');
+    p.push('lue":"42"}\nnot json\n{"line":2,');
+    p.push('"value":"x"}');
+    p.end();
+    expect([...p.results.keys()]).toEqual([1, 2]);
+  });
+
+  it('caps stored values per line but keeps counting and keeps the last value', () => {
+    const out = Array.from({ length: MAX_VALUES_PER_LINE + 10 }, (_, i) => `{"line":1,"value":"${i}"}`).join('\n');
+    const r = parseOutput(out).results.get(1) as { values: string[]; count: number };
+    expect(r.count).toBe(MAX_VALUES_PER_LINE + 10);
+    expect(r.values).toHaveLength(MAX_VALUES_PER_LINE);
+    expect(r.values.at(-1)).toBe(String(MAX_VALUES_PER_LINE + 9));
+  });
+});
+
+describe('retry and compile decisions', () => {
+  it('retries only on unsupported TypeScript syntax', () => {
+    expect(needsTypeTransform(ENUM_STDERR)).toBe(true);
+    expect(needsTypeTransform(SYNTAX_STDERR)).toBe(false);
+  });
+
+  it('reads a compile error line and message from stderr', () => {
+    expect(parseCompileError('', SYNTAX_STDERR, '/k/.livets-kata.mts')).toEqual({ line: 2, message: "Expected ',', got ';'" });
+  });
+
+  it('is not a compile error once the file printed something', () => {
+    expect(parseCompileError('{"line":1,"value":"1"}\n', SYNTAX_STDERR, '/k/.livets-kata.mts')).toBeUndefined();
+  });
+
+  it('picks the error line out of a raw crash', () => {
+    expect(firstStderrLine('\nfile:///x:1\n\nRangeError: Maximum call stack size exceeded\n    at f')).toBe(
+      'RangeError: Maximum call stack size exceeded',
+    );
+  });
+
+  it('names the temp file after the kata, next to it', () => {
+    expect(tempPathFor('/k/katas/2026-07-27.ts')).toBe('/k/katas/.livets-2026-07-27.mts');
+  });
+});
+
+describe('Runner (spawns node)', () => {
+  const node = resolveNodePath(process.env.LIVETS_NODE)!;
+  const dir = mkdtempSync(join(tmpdir(), 'livets-runner-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'kata.ts');
+  const leftovers = () => readdirSync(dir).filter((f) => f.startsWith('.livets-'));
+
+  it('renders console.log strings unquoted and expression strings quoted', async () => {
+    const out = await new Runner().run({ file, nodePath: node, source: 'console.log("✅ 2");\n"kata";\nconst s = "x"; //?\n' });
+    expect(out.kind).toBe('ok');
+    if (out.kind !== 'ok') return;
+    expect(out.results.get(1)).toEqual({ values: ['✅ 2'], count: 1 });
+    expect(out.results.get(2)).toEqual({ values: ['"kata"'], count: 1 });
+    expect(out.results.get(3)).toEqual({ values: ['x'], count: 1 });
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('runs a file with an enum through the retry', async () => {
+    const out = await new Runner().run({ file, nodePath: node, source: 'enum C { A, B }\nC.B;\nconst o: any = undefined;\no.boom;\n' });
+    expect(out.kind).toBe('error');
+    if (out.kind !== 'error') return;
+    expect(out.results.get(2)).toEqual({ values: ['1'], count: 1 });
+    expect(out.line).toBe(4);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('reports a syntax error as a compile error', async () => {
+    const out = await new Runner().run({ file, nodePath: node, source: 'const a = 1;\nconst b = ;\n' });
+    expect(out).toMatchObject({ kind: 'compile', line: 2 });
+  });
+
+  it('kills an endless loop at the timeout and keeps earlier values', async () => {
+    const out = await new Runner().run({ file, nodePath: node, timeoutMs: 1000, source: '1 + 1;\nwhile (true) {}\n' });
+    expect(out.kind).toBe('timeout');
+    if (out.kind !== 'timeout') return;
+    expect(out.results.get(1)).toEqual({ values: ['2'], count: 1 });
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('a new run cancels the one in flight, leaving one node process', async () => {
+    const r = new Runner();
+    const first = r.run({ file, nodePath: node, source: 'while (true) {}\n' });
+    const second = r.run({ file, nodePath: node, source: '40 + 2;\n' });
+    expect((await first).kind).toBe('cancelled');
+    const out = await second;
+    expect(out.kind).toBe('ok');
+    expect(leftovers()).toEqual([]);
+    expect(pgrep(dir)).toBe('');
+  });
+
+  it('fails cleanly when node is missing', async () => {
+    const out = await new Runner().run({ file, nodePath: join(dir, 'no-node'), source: '1;\n' });
+    expect(out.kind).toBe('failed');
+    expect(existsSync(tempPathFor(file))).toBe(false);
+  });
+});
+
+function pgrep(pattern: string): string {
+  try {
+    return execFileSync('pgrep', ['-f', pattern], { encoding: 'utf8' }).trim();
+  } catch {
+    return '';
+  }
+}

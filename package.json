@@ -43,6 +43,11 @@
           "default": 400,
           "minimum": 0,
           "description": "Milliseconds to wait after the last edit before re-running the file."
+        },
+        "livets.nodePath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the node binary that runs katas (needs native type stripping, v22.18+). Empty: /opt/homebrew/bin/node if it exists, else the node on PATH."
         }
       }
     }

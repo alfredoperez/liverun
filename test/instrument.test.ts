@@ -69,17 +69,17 @@ describe(`instrument (run with ${NODE})`, () => {
     expect(hits).toEqual([v(11, '70'), v(12, '40'), v(13, '41')]);
   });
 
-  it('reports //? inside a function on every call', () => {
+  it('reports //? inside a function on every call, strings unquoted', () => {
     const { hits } = run('05-probe-in-function.ts');
     expect(hits).toEqual([
-      v(4, '"hello world"'),
-      v(5, '"hello-world"'),
+      v(4, 'hello world'),
+      v(5, 'hello-world'),
       v(8, '"hello-world"'),
-      v(4, '"two  sums"'),
-      v(5, '"two-sums"'),
+      v(4, 'two  sums'),
+      v(5, 'two-sums'),
       v(9, '"two-sums"'),
-      v(4, '"kata"'),
-      v(5, '"kata"'),
+      v(4, 'kata'),
+      v(5, 'kata'),
       v(10, '"kata"'),
     ]);
   });

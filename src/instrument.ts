@@ -17,6 +17,9 @@ import ts from 'typescript';
  *   a call or await that yields `undefined` stays quiet), on the line where the statement ends
  * - every `console.log(...)` at any depth, on the line where the call starts
  * - every expression, variable or return statement whose line ends with `//?`, at any depth
+ *
+ * Strings from `console.log` and `//?` render unquoted, as a terminal shows them (`✅ 2`);
+ * strings from plain top-level expressions keep their quotes (`"kata"`).
  */
 export function instrument(source: string, fileName = 'kata.ts'): string {
   const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -24,9 +27,10 @@ export function instrument(source: string, fileName = 'kata.ts'): string {
   const lineOf = (pos: number) => sf.getLineAndCharacterOfPosition(pos).line + 1;
   const endLine = (node: ts.Node) => lineOf(node.getEnd());
 
-  const wrap = (expr: ts.Expression, line: number, depth: number, quiet: boolean) => {
+  /** flags: QUIET hides `undefined`, RAW prints strings without quotes (as console.log does). */
+  const wrap = (expr: ts.Expression, line: number, depth: number, flags: number) => {
     edits.push({ pos: expr.getStart(sf), rank: OPEN + depth, text: `__lv.v(${line},(` });
-    edits.push({ pos: expr.getEnd(), rank: CLOSE - depth, text: quiet ? `),1)` : `))` });
+    edits.push({ pos: expr.getEnd(), rank: CLOSE - depth, text: flags ? `),${flags})` : `))` });
   };
 
   const visit = (node: ts.Node, depth: number) => {
@@ -41,19 +45,19 @@ export function instrument(source: string, fileName = 'kata.ts'): string {
 
     if (ts.isExpressionStatement(node) && (marked || topLevel) && !isConsoleLog(node.expression)) {
       if (marked) {
-        wrap(node.expression, endLine(node), depth + 1, false);
+        wrap(node.expression, endLine(node), depth + 1, RAW);
       } else if (!isNoise(node.expression) && !isDirective(node)) {
-        wrap(node.expression, endLine(node), depth + 1, isQuietKind(node.expression));
+        wrap(node.expression, endLine(node), depth + 1, isQuietKind(node.expression) ? QUIET : 0);
       }
     } else if (marked && ts.isReturnStatement(node) && node.expression) {
-      wrap(node.expression, endLine(node), depth + 1, false);
+      wrap(node.expression, endLine(node), depth + 1, RAW);
     } else if (marked && ts.isVariableStatement(node)) {
       const decls = node.declarationList.declarations;
       const last = decls[decls.length - 1];
       if (ts.isIdentifier(last.name)) {
-        edits.push({ pos: node.getEnd(), rank: CLOSE - depth, text: `;__lv.v(${endLine(node)},${last.name.text});` });
+        edits.push({ pos: node.getEnd(), rank: CLOSE - depth, text: `;__lv.v(${endLine(node)},${last.name.text},${RAW});` });
       } else if (last.initializer) {
-        wrap(last.initializer, endLine(node), depth + 1, false);
+        wrap(last.initializer, endLine(node), depth + 1, RAW);
       }
     }
 
@@ -78,6 +82,9 @@ interface Edit {
 
 const CLOSE = 0;
 const OPEN = 100_000;
+
+const QUIET = 1;
+const RAW = 2;
 
 function applyEdits(source: string, edits: Edit[]): string {
   const sorted = [...edits].sort((a, b) => a.pos - b.pos || a.rank - b.rank);
@@ -156,7 +163,7 @@ function skipParens(expr: ts.Expression): ts.Expression {
 const RUNTIME = `const __lv=(()=>{
 const {inspect}=process.getBuiltinModule('node:util');
 const {writeSync}=process.getBuiltinModule('node:fs');
-const self=import.meta.url+':';
+const selves=[import.meta.url+':',process.getBuiltinModule('node:url').fileURLToPath(import.meta.url)+':'];
 const PRELUDE=@@@@@;
 Error.stackTraceLimit=50;
 const cut=(s)=>s.length>200?s.slice(0,199)+'…':s;
@@ -164,14 +171,14 @@ const tidy=(s)=>{let o='',q='';for(let i=0;i<s.length;i++){const c=s[i];if(q){o+
 const fmt=(v)=>{let s;try{s=typeof v==='string'?JSON.stringify(v):tidy(inspect(v,{depth:3,breakLength:Infinity,compact:true}));}catch{s='[uninspectable]';}return cut(s);};
 const raw=(v)=>typeof v==='string'?v:fmt(v);
 const emit=(o)=>{writeSync(1,JSON.stringify(o)+'\\n');};
-const lineOf=(stack)=>{if(typeof stack!=='string')return 0;for(const l of stack.split('\\n')){const i=l.indexOf(self);if(i<0)continue;const m=/^(\\d+):(\\d+)/.exec(l.slice(i+self.length));if(!m)continue;const ln=+m[1];if(ln===1&&+m[2]<=PRELUDE)continue;return ln;}return 0;};
+const lineOf=(stack)=>{if(typeof stack!=='string')return 0;for(const l of stack.split('\\n')){const self=selves.find((s)=>l.includes(s));if(!self)continue;const m=/^(\\d+):(\\d+)/.exec(l.slice(l.indexOf(self)+self.length));if(!m)continue;const ln=+m[1];if(ln===1&&+m[2]<=PRELUDE)continue;return ln;}return 0;};
 const log=(line)=>(...a)=>{emit({line,value:cut(a.map(raw).join(' '))});};
 const stray=(...a)=>log(lineOf(new Error().stack))(...a);
 for(const k of ['log','info','debug','dir','table'])console[k]=stray;
 const fail=(e)=>{emit({line:lineOf(e&&e.stack),error:e instanceof Error?e.name+': '+e.message:'Uncaught '+fmt(e)});process.exit(1);};
 process.on('uncaughtException',fail);
 process.on('unhandledRejection',fail);
-return {v:(line,value,quiet)=>{if(!(quiet&&value===undefined))emit({line,value:fmt(value)});return value;},log};
+return {v:(line,value,f)=>{if(!(f&1&&value===undefined))emit({line,value:f&2?raw(value):fmt(value)});return value;},log};
 })();`.replace(/\n/g, '');
 
 const PRELUDE = (() => {
