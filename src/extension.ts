@@ -2,7 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
+import { lineCheck } from './checks';
 import { Decorations } from './decorations';
+import { COPY_COMMAND, type CopyWhat, valueText } from './hover';
 import { type Results, type RunOutcome, Runner, TIMEOUT_MS, resolveNodePath, valueLineCount } from './runner';
 import { inScope as scopeAllows } from './scope';
 
@@ -51,7 +53,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   item.command = 'liverun.toggle';
-  const decorations = new Decorations();
+  const decorations = new Decorations(context.extensionUri);
   context.subscriptions.push(item, decorations);
 
   const config = () => vscode.workspace.getConfiguration('liverun');
@@ -180,6 +182,15 @@ export function activate(context: vscode.ExtensionContext): void {
       await vscode.window.showTextDocument(doc);
       await ensureEnabled();
       runActive();
+    }),
+    vscode.commands.registerCommand(COPY_COMMAND, async (uri: string, line: number, what: CopyWhat = 'value') => {
+      const r = states.get(uri)?.results.get(line);
+      if (!r || !('values' in r)) return;
+      const last = r.values.length - 1;
+      const check = what === 'got' ? lineCheck(r) : undefined;
+      const text = check ? check.got : valueText(r.trees[last], r.values[last]);
+      await vscode.env.clipboard.writeText(text);
+      void vscode.window.setStatusBarMessage(`LiveRun: copied line ${line}`, 2000);
     }),
     vscode.window.onDidChangeActiveTextEditor(runActive),
     vscode.window.onDidChangeVisibleTextEditors(render),

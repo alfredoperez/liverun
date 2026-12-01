@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
-import { hitLabel, hoverMarkdown, truncate } from './labels';
+import { lineCheck } from './checks';
+import { HOVER_COMMANDS, failHover, valueHover } from './hover';
+import { hitLabel, truncate } from './labels';
 import type { Results } from './runner';
 
 /**
@@ -24,6 +26,13 @@ const value = (dim: boolean): vscode.DecorationRenderOptions => ({
   light: { before: { color: '#B37700', backgroundColor: 'rgba(255, 204, 51, 0.18)' } },
 });
 
+// A failing check's value: the error red, with a faint outline (Fail board).
+const valueFail = (dim: boolean): vscode.DecorationRenderOptions => ({
+  before: { fontWeight: 'bold', margin: MARGIN, textDecoration: PILL + (dim ? DIM : '') },
+  dark: { before: { color: '#FF8A80', backgroundColor: 'rgba(244, 71, 71, 0.16)', border: '1px solid rgba(244, 71, 71, 0.45)' } },
+  light: { before: { color: '#C62828', backgroundColor: 'rgba(198, 40, 40, 0.10)', border: '1px solid rgba(198, 40, 40, 0.45)' } },
+});
+
 const count = (dim: boolean): vscode.DecorationRenderOptions => ({
   after: { margin: '0 0 0 8px', textDecoration: SMALL + (dim ? DIM : '') },
   dark: { after: { color: '#8B7A3A' } },
@@ -37,7 +46,37 @@ export interface View {
   compile?: { line: number; message: string };
 }
 
+/** Markdown for a hover, trusted to run LiveRun's own hover commands and nothing else. */
+function trusted(md: string): vscode.MarkdownString {
+  const m = new vscode.MarkdownString(md);
+  m.isTrusted = { enabledCommands: HOVER_COMMANDS };
+  m.supportHtml = true;
+  return m;
+}
+
 export class Decorations implements vscode.Disposable {
+  /** Gutter dots for lines whose last value is a check (boards 8 and 10). */
+  private readonly pass: vscode.TextEditorDecorationType;
+  private readonly fail: vscode.TextEditorDecorationType;
+  private readonly valueFail = vscode.window.createTextEditorDecorationType(valueFail(false));
+  private readonly valueFailStale = vscode.window.createTextEditorDecorationType(valueFail(true));
+
+  constructor(extensionUri: vscode.Uri) {
+    const icon = (name: string) => vscode.Uri.joinPath(extensionUri, 'media', `${name}.svg`);
+    this.pass = vscode.window.createTextEditorDecorationType({
+      light: { gutterIconPath: icon('pass-light') },
+      dark: { gutterIconPath: icon('pass-dark') },
+      gutterIconSize: 'contain',
+    });
+    this.fail = vscode.window.createTextEditorDecorationType({
+      isWholeLine: true,
+      light: { gutterIconPath: icon('fail-light'), backgroundColor: 'rgba(198, 40, 40, 0.05)' },
+      dark: { gutterIconPath: icon('fail-dark'), backgroundColor: 'rgba(244, 71, 71, 0.07)' },
+      gutterIconSize: 'contain',
+    });
+    this.all.push(this.pass, this.fail, this.valueFail, this.valueFailStale);
+  }
+
   private readonly count = vscode.window.createTextEditorDecorationType(count(false));
   private readonly countStale = vscode.window.createTextEditorDecorationType(count(true));
   private readonly note = vscode.window.createTextEditorDecorationType({
@@ -59,11 +98,15 @@ export class Decorations implements vscode.Disposable {
     light: { after: { color: '#C62828' } },
   });
 
-  private readonly all = [this.value, this.valueStale, this.error, this.compile, this.count, this.countStale, this.note];
+  private readonly all: vscode.TextEditorDecorationType[] = [this.value, this.valueStale, this.error, this.compile, this.count, this.countStale, this.note];
 
   render(editor: vscode.TextEditor, view: View): void {
     const doc = editor.document;
+    const uri = doc.uri.toString();
     const values: vscode.DecorationOptions[] = [];
+    const failValues: vscode.DecorationOptions[] = [];
+    const passes: vscode.DecorationOptions[] = [];
+    const fails: vscode.DecorationOptions[] = [];
     const counts: vscode.DecorationOptions[] = [];
     const errors: vscode.DecorationOptions[] = [];
     const notes: vscode.DecorationOptions[] = [];
@@ -84,8 +127,14 @@ export class Decorations implements vscode.Disposable {
         });
         continue;
       }
-      const hover = new vscode.MarkdownString(hoverMarkdown(r.values, r.count));
-      values.push({ range: at, hoverMessage: hover, renderOptions: { before: { contentText: r.values[r.values.length - 1] } } });
+      const check = lineCheck(r);
+      const lineRange = doc.lineAt(line - 1).range;
+      if (check) (check.pass ? passes : fails).push({ range: lineRange });
+      const hover = trusted(
+        check && !check.pass ? failHover(line, uri, check) : valueHover({ line, uri, values: r.values, trees: r.trees, count: r.count }),
+      );
+      const shown = { range: at, hoverMessage: hover, renderOptions: { before: { contentText: r.values[r.values.length - 1] } } };
+      (check && !check.pass ? failValues : values).push(shown);
       if (r.count > 1) {
         counts.push({ range: at, renderOptions: { after: { contentText: hitLabel(r.values, r.count) } } });
       }
@@ -106,6 +155,10 @@ export class Decorations implements vscode.Disposable {
 
     editor.setDecorations(this.value, view.stale ? [] : values);
     editor.setDecorations(this.valueStale, view.stale ? values : []);
+    editor.setDecorations(this.valueFail, view.stale ? [] : failValues);
+    editor.setDecorations(this.valueFailStale, view.stale ? failValues : []);
+    editor.setDecorations(this.pass, passes);
+    editor.setDecorations(this.fail, fails);
     editor.setDecorations(this.error, errors);
     editor.setDecorations(this.compile, compiles);
     editor.setDecorations(this.count, view.stale ? [] : counts);
