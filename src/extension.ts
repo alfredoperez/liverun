@@ -6,8 +6,9 @@ import { lineCheck } from './checks';
 import { Decorations } from './decorations';
 import { COPY_COMMAND, type CopyWhat, PANEL_COMMAND, valueText } from './hover';
 import { SidePanel } from './panel';
-import { type Results, type RunOutcome, Runner, TIMEOUT_MS, resolveNodePath, valueLineCount } from './runner';
+import { type Results, type RunOutcome, Runner, TIMEOUT_MS, resolveNodePath } from './runner';
 import { inScope as scopeAllows } from './scope';
+import { type RunMode, type Status, failingCount, statusView } from './status';
 
 const ENABLED_KEY = 'liverun.enabled';
 /** Workspace state: uris turned on, and turned off, by hand. */
@@ -15,15 +16,6 @@ const ON_KEY = 'liverun.onFiles';
 const OFF_KEY = 'liverun.offFiles';
 const SCRATCH_STARTER = "// LiveRun scratch: values show up as you type.\nconst words = ['live', 'run'];\nwords.map((w) => w.toUpperCase());\n";
 const STALE_AFTER_MS = 150;
-
-type Status =
-  | { kind: 'idle' }
-  | { kind: 'done'; values: number; ms: number }
-  | { kind: 'running' }
-  | { kind: 'error'; line: number; message: string }
-  | { kind: 'timeout' }
-  | { kind: 'compile'; line: number; message: string }
-  | { kind: 'failed'; message: string };
 
 /** What LiveRun knows about one document. */
 export interface DocState {
@@ -53,11 +45,13 @@ export function activate(context: vscode.ExtensionContext): void {
   let timer: NodeJS.Timeout | undefined;
 
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
-  item.command = 'liverun.toggle';
+  item.command = 'liverun.menu';
   const decorations = new Decorations(context.extensionUri);
   context.subscriptions.push(item, decorations);
 
   const config = () => vscode.workspace.getConfiguration('liverun');
+  /** Auto runs on edit; manual only on Run now. The status bar menu switches it for the session. */
+  let runMode: RunMode = config().get<RunMode>('runMode', 'auto') === 'manual' ? 'manual' : 'auto';
 
   /** The side panel opens with LiveRun while this is true; closing it by hand sets it false for the session. */
   let panelWanted = config().get<boolean>('sidePanel', true);
@@ -96,7 +90,9 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     const active = vscode.window.activeTextEditor;
     const doc = active?.document;
-    if (!inScope(doc)) {
+    const scoped = inScope(doc);
+    void vscode.commands.executeCommand('setContext', 'liverun.inScope', enabled && scoped);
+    if (!scoped) {
       item.hide();
       return;
     }
@@ -105,10 +101,12 @@ export function activate(context: vscode.ExtensionContext): void {
       panel.show(doc.uri, s?.results ?? new Map(), s?.stale ?? false);
       panel.scrollTo(active!.visibleRanges[0]?.start.line ?? 0);
     }
-    const view = statusView(enabled, s?.status ?? { kind: 'idle' });
+    let status: Status = s?.status ?? { kind: 'idle' };
+    if (runMode === 'manual' && status.kind === 'idle') status = { kind: 'manual' };
+    const view = statusView(enabled, status, TIMEOUT_MS);
     item.text = view.text;
     item.tooltip = view.tooltip;
-    item.color = view.color;
+    item.color = view.color ? new vscode.ThemeColor(view.color) : undefined;
     item.show();
   };
 
@@ -147,7 +145,42 @@ export function activate(context: vscode.ExtensionContext): void {
     const doc = vscode.window.activeTextEditor?.document;
     if (enabled && panelWanted && !panel.isOpen && inScope(doc)) panel.open();
     render();
-    if (enabled && inScope(doc)) schedule(doc, 0);
+    if (enabled && runMode === 'auto' && inScope(doc)) schedule(doc, 0);
+  };
+
+  /** Run now: the active buffer, whatever the run mode; turns LiveRun on if it was off. */
+  const runNowActive = async (): Promise<void> => {
+    const doc = vscode.window.activeTextEditor?.document;
+    if (!inScope(doc)) return;
+    await ensureEnabled();
+    if (timer) clearTimeout(timer);
+    timer = undefined;
+    if (!panel.isOpen && panelWanted) panel.open();
+    await runNow(doc);
+  };
+
+  const menu = async (): Promise<void> => {
+    type Pick = vscode.QuickPickItem & { run?: () => unknown };
+    const mode = (m: RunMode, label: string): Pick => ({
+      label: `${runMode === m ? '$(check)' : '$(blank)'} ${label}`,
+      run: () => {
+        runMode = m;
+        if (m === 'auto') runActive();
+        else render();
+      },
+    });
+    const items: Pick[] = [
+      ...(enabled ? [] : [{ label: '$(zap) Turn LiveRun on', run: () => vscode.commands.executeCommand('liverun.toggle') }]),
+      { label: '$(play) Run now', description: '⌥⏎', run: runNowActive },
+      { label: '$(layout-sidebar-right) Open side panel', run: () => vscode.commands.executeCommand(PANEL_COMMAND) },
+      { label: 'Run mode', kind: vscode.QuickPickItemKind.Separator },
+      mode('auto', 'Auto, as you type'),
+      mode('manual', 'Manual, run on click'),
+      { label: '', kind: vscode.QuickPickItemKind.Separator },
+      { label: '$(circle-slash) Turn off for this file', run: () => vscode.commands.executeCommand('liverun.disableForFile') },
+    ];
+    const picked = await vscode.window.showQuickPick(items, { title: 'LiveRun', placeHolder: 'LiveRun options' });
+    await picked?.run?.();
   };
 
   const turnOff = async (): Promise<void> => {
@@ -221,6 +254,8 @@ export function activate(context: vscode.ExtensionContext): void {
       render();
       if (typeof line === 'number') panel.focus(line);
     }),
+    vscode.commands.registerCommand('liverun.menu', menu),
+    vscode.commands.registerCommand('liverun.runNow', runNowActive),
     vscode.window.onDidChangeTextEditorVisibleRanges((e) => {
       if (!panel.isOpen || e.textEditor !== vscode.window.activeTextEditor) return;
       panel.scrollTo(e.visibleRanges[0]?.start.line ?? 0);
@@ -229,6 +264,15 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.onDidChangeVisibleTextEditors(render),
     vscode.workspace.onDidChangeTextDocument((e) => {
       if (!enabled || e.contentChanges.length === 0 || !inScope(e.document)) return;
+      if (runMode === 'manual') {
+        const s = stateOf(e.document);
+        if (s.status.kind !== 'running') {
+          s.stale = s.results.size > 0;
+          s.status = { kind: 'manual' };
+          render();
+        }
+        return;
+      }
       schedule(e.document, Math.max(0, config().get<number>('debounceMs', 400)));
     }),
     vscode.workspace.onDidCloseTextDocument((doc) => {
@@ -236,6 +280,7 @@ export function activate(context: vscode.ExtensionContext): void {
       scratch.delete(doc.uri.toString());
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('liverun.runMode')) runMode = config().get<RunMode>('runMode', 'auto') === 'manual' ? 'manual' : 'auto';
       if (e.affectsConfiguration('liverun.sidePanel')) {
         panelWanted = config().get<boolean>('sidePanel', true);
         if (!panelWanted) panel.close();
@@ -282,48 +327,9 @@ function apply(s: DocState, out: RunOutcome): void {
       s.compile = undefined;
       s.status =
         out.kind === 'ok'
-          ? { kind: 'done', values: valueLineCount(out.results), ms: out.ms }
+          ? { kind: 'done', failing: failingCount(out.results), ms: out.ms }
           : out.kind === 'error'
             ? { kind: 'error', line: out.line, message: out.message }
             : { kind: 'timeout' };
-  }
-}
-
-/** Status bar wording, per the StatusBar board. */
-function statusView(enabled: boolean, status: Status): { text: string; tooltip: string; color?: vscode.ThemeColor } {
-  if (!enabled) {
-    return { text: '$(zap) LiveRun off', tooltip: 'LiveRun is off. Click to turn on.', color: new vscode.ThemeColor('disabledForeground') };
-  }
-  const error = new vscode.ThemeColor('errorForeground');
-  switch (status.kind) {
-    case 'idle':
-      return { text: '$(zap) LiveRun', tooltip: 'LiveRun is on. Click to turn off.' };
-    case 'done':
-      return {
-        text: `$(zap) LiveRun · ${status.values} ${status.values === 1 ? 'value' : 'values'} · ${status.ms} ms`,
-        tooltip: 'LiveRun is on. Click to turn off.',
-      };
-    case 'running':
-      return { text: '$(sync~spin) LiveRun · running…', tooltip: 'LiveRun is running this file. Click to turn off.' };
-    case 'error':
-      return {
-        text: status.line > 0 ? `$(error) LiveRun · error on line ${status.line}` : '$(error) LiveRun · error',
-        tooltip: status.message,
-        color: error,
-      };
-    case 'timeout':
-      return {
-        text: `$(clock) LiveRun · stopped after ${TIMEOUT_MS / 1000} s`,
-        tooltip: `The file ran longer than ${TIMEOUT_MS / 1000} s and was stopped. An endless loop?`,
-        color: new vscode.ThemeColor('charts.orange'),
-      };
-    case 'compile':
-      return {
-        text: `$(error) LiveRun · syntax error on line ${status.line}, showing last good values`,
-        tooltip: status.message,
-        color: error,
-      };
-    case 'failed':
-      return { text: '$(error) LiveRun · could not run', tooltip: status.message, color: error };
   }
 }

@@ -48,6 +48,14 @@
       {
         "command": "liverun.copyValue",
         "title": "LiveRun: copy value"
+      },
+      {
+        "command": "liverun.runNow",
+        "title": "LiveRun: run now"
+      },
+      {
+        "command": "liverun.menu",
+        "title": "LiveRun: options"
       }
     ],
     "configuration": {
@@ -76,6 +84,19 @@
           "type": "boolean",
           "default": true,
           "description": "Open the LiveRun side panel beside the editor when LiveRun turns on. LiveRun: toggle side panel shows or hides it for the session."
+        },
+        "liverun.runMode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "manual"
+          ],
+          "enumDescriptions": [
+            "Run as you type, after liverun.debounceMs.",
+            "Run only on Run now (⌥⏎ / Alt+Enter) or from the status bar menu."
+          ],
+          "default": "auto",
+          "description": "When LiveRun runs the file. The status bar menu switches it for the session."
         }
       }
     },
@@ -86,7 +107,15 @@
           "when": "false"
         }
       ]
-    }
+    },
+    "keybindings": [
+      {
+        "command": "liverun.runNow",
+        "key": "alt+enter",
+        "mac": "alt+enter",
+        "when": "editorTextFocus && liverun.inScope"
+      }
+    ]
   },
   "scripts": {
     "build": "node esbuild.mjs",
