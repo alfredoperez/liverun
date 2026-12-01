@@ -1,8 +1,16 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { Decorations } from './decorations';
 import { type Results, type RunOutcome, Runner, TIMEOUT_MS, resolveNodePath, valueLineCount } from './runner';
+import { inScope as scopeAllows } from './scope';
 
 const ENABLED_KEY = 'liverun.enabled';
+/** Workspace state: uris turned on, and turned off, by hand. */
+const ON_KEY = 'liverun.onFiles';
+const OFF_KEY = 'liverun.offFiles';
+const SCRATCH_STARTER = "// LiveRun scratch: values show up as you type.\nconst words = ['live', 'run'];\nwords.map((w) => w.toUpperCase());\n";
 const STALE_AFTER_MS = 150;
 
 type Status =
@@ -25,7 +33,18 @@ export interface DocState {
 
 export function activate(context: vscode.ExtensionContext): void {
   let enabled = context.globalState.get<boolean>(ENABLED_KEY, true);
-  const enabledFiles = new Set<string>();
+  const ws = context.workspaceState;
+  const listed = (key: string) => new Set(ws.get<string[]>(key, []));
+  const setListed = (key: string, uri: string, present: boolean) => {
+    const set = listed(key);
+    if (present) set.add(uri);
+    else set.delete(uri);
+    return ws.update(key, [...set]);
+  };
+  /** Untitled buffers from "new scratch file": uri → the path they run as, inside `scratchDir`. */
+  const scratch = new Map<string, string>();
+  let scratchDir: string | undefined;
+  let scratchCount = 0;
   const states = new Map<string, DocState>();
   const runner = new Runner();
   let timer: NodeJS.Timeout | undefined;
@@ -38,11 +57,21 @@ export function activate(context: vscode.ExtensionContext): void {
   const config = () => vscode.workspace.getConfiguration('liverun');
 
   const inScope = (doc: vscode.TextDocument | undefined): doc is vscode.TextDocument => {
-    if (!doc || doc.uri.scheme !== 'file') return false;
-    if (enabledFiles.has(doc.uri.toString())) return true;
-    if (doc.languageId !== 'typescript') return false;
-    return matchesRegex(doc.uri.fsPath, config().get<string>('fileRegex', 'coding-practice.*\\.ts$'));
+    if (!doc) return false;
+    const key = doc.uri.toString();
+    if (scratch.has(key)) return true;
+    if (doc.uri.scheme !== 'file') return false;
+    return scopeAllows({
+      path: doc.uri.fsPath,
+      roots: (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath),
+      include: doc.languageId === 'typescript' ? config().get<string[]>('include', []) : [],
+      on: listed(ON_KEY).has(key),
+      off: listed(OFF_KEY).has(key),
+    });
   };
+
+  const workspaceRootOf = (doc: vscode.TextDocument): string | undefined =>
+    (vscode.workspace.getWorkspaceFolder(doc.uri) ?? vscode.workspace.workspaceFolders?.[0])?.uri.fsPath;
 
   const stateOf = (doc: vscode.TextDocument): DocState => {
     const key = doc.uri.toString();
@@ -86,7 +115,8 @@ export function activate(context: vscode.ExtensionContext): void {
       s.stale = true;
       render();
     }, STALE_AFTER_MS);
-    const out = await runner.run({ file: doc.uri.fsPath, source: doc.getText(), nodePath });
+    const file = scratch.get(doc.uri.toString()) ?? doc.uri.fsPath;
+    const out = await runner.run({ file, source: doc.getText(), nodePath, workspaceRoot: workspaceRootOf(doc) });
     clearTimeout(dim);
     apply(s, out);
     render();
@@ -124,11 +154,31 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('liverun.enableForFile', async () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor) return;
-      enabledFiles.add(editor.document.uri.toString());
-      if (!enabled) {
-        enabled = true;
-        await context.globalState.update(ENABLED_KEY, enabled);
-      }
+      const key = editor.document.uri.toString();
+      await setListed(OFF_KEY, key, false);
+      await setListed(ON_KEY, key, true);
+      await ensureEnabled();
+      runActive();
+    }),
+    vscode.commands.registerCommand('liverun.disableForFile', async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor) return;
+      const key = editor.document.uri.toString();
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      await runner.stop();
+      scratch.delete(key);
+      await setListed(ON_KEY, key, false);
+      if (editor.document.uri.scheme === 'file') await setListed(OFF_KEY, key, true);
+      states.delete(key);
+      render();
+    }),
+    vscode.commands.registerCommand('liverun.newScratch', async () => {
+      if (!scratchDir) scratchDir = mkdtempSync(join(tmpdir(), 'liverun-scratch-'));
+      const doc = await vscode.workspace.openTextDocument({ language: 'typescript', content: SCRATCH_STARTER });
+      scratch.set(doc.uri.toString(), join(scratchDir, `scratch-${++scratchCount}.ts`));
+      await vscode.window.showTextDocument(doc);
+      await ensureEnabled();
       runActive();
     }),
     vscode.window.onDidChangeActiveTextEditor(runActive),
@@ -137,12 +187,27 @@ export function activate(context: vscode.ExtensionContext): void {
       if (!enabled || e.contentChanges.length === 0 || !inScope(e.document)) return;
       schedule(e.document, Math.max(0, config().get<number>('debounceMs', 400)));
     }),
-    vscode.workspace.onDidCloseTextDocument((doc) => states.delete(doc.uri.toString())),
+    vscode.workspace.onDidCloseTextDocument((doc) => {
+      states.delete(doc.uri.toString());
+      scratch.delete(doc.uri.toString());
+    }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('liverun')) runActive();
     }),
-    { dispose: () => void runner.stop() },
+    {
+      dispose: () => {
+        void runner.stop().finally(() => {
+          if (scratchDir) rmSync(scratchDir, { recursive: true, force: true });
+        });
+      },
+    },
   );
+
+  async function ensureEnabled(): Promise<void> {
+    if (enabled) return;
+    enabled = true;
+    await context.globalState.update(ENABLED_KEY, enabled);
+  }
 
   runActive();
 }
@@ -212,13 +277,5 @@ function statusView(enabled: boolean, status: Status): { text: string; tooltip: 
       };
     case 'failed':
       return { text: '$(error) LiveRun · could not run', tooltip: status.message, color: error };
-  }
-}
-
-function matchesRegex(path: string, pattern: string): boolean {
-  try {
-    return new RegExp(pattern).test(path.replace(/\\/g, '/'));
-  } catch {
-    return false;
   }
 }

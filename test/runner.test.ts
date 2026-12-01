@@ -1,14 +1,17 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   MAX_VALUES_PER_LINE,
   Runner,
+  childEnv,
+  dotenvFor,
   firstStderrLine,
   needsTypeTransform,
   parseCompileError,
+  parseDotenv,
   parseOutput,
   resolveNodePath,
   tempPathFor,
@@ -38,14 +41,23 @@ SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: Expected ',', got ';'
 describe('parseOutput', () => {
   it('groups hits by line, in order, and counts repeats', () => {
     const p = parseOutput('{"line":3,"value":"1"}\n{"line":3,"value":"5"}\n{"line":8,"value":"✅ 2"}\n');
-    expect(p.results.get(3)).toEqual({ values: ['1', '5'], count: 2 });
-    expect(p.results.get(8)).toEqual({ values: ['✅ 2'], count: 1 });
+    expect(p.results.get(3)).toMatchObject({ values: ['1', '5'], count: 2 });
+    expect(p.results.get(8)).toMatchObject({ values: ['✅ 2'], count: 1 });
     expect(valueLineCount(p.results)).toBe(2);
+  });
+
+  it('keeps each hit\'s structured value next to its summary', () => {
+    const p = parseOutput('{"line":2,"value":"[1]","tree":{"kind":"array","length":1,"items":[{"kind":"number","value":1}]}}\n{"line":2,"value":"2"}\n');
+    expect(p.results.get(2)).toEqual({
+      values: ['[1]', '2'],
+      trees: [{ kind: 'array', length: 1, items: [{ kind: 'number', value: 1 }] }, undefined],
+      count: 2,
+    });
   });
 
   it('records an error on its line and keeps earlier values', () => {
     const p = parseOutput('{"line":4,"value":"\\"Lima\\""}\n{"line":5,"error":"TypeError: boom"}\n');
-    expect(p.results.get(4)).toEqual({ values: ['"Lima"'], count: 1 });
+    expect(p.results.get(4)).toMatchObject({ values: ['"Lima"'], count: 1 });
     expect(p.results.get(5)).toEqual({ error: 'TypeError: boom' });
     expect(p.error).toEqual({ line: 5, message: 'TypeError: boom' });
   });
@@ -65,6 +77,30 @@ describe('parseOutput', () => {
     expect(r.count).toBe(MAX_VALUES_PER_LINE + 10);
     expect(r.values).toHaveLength(MAX_VALUES_PER_LINE);
     expect(r.values.at(-1)).toBe(String(MAX_VALUES_PER_LINE + 9));
+  });
+});
+
+describe('.env', () => {
+  it('parses keys, export, quotes, comments and inline comments', () => {
+    const text = '# comment\nA=1\nexport B = two words # note\nC="line\\nnext"\nD=\'single # kept\'\nbad line\nE=\n';
+    expect(parseDotenv(text)).toEqual({ A: '1', B: 'two words', C: 'line\nnext', D: 'single # kept', E: '' });
+  });
+
+  it('reads the file folder over the workspace root, and never overrides the real env', () => {
+    const root = mkdtempSync(join(tmpdir(), 'liverun-env-'));
+    try {
+      const sub = join(root, 'katas');
+      mkdirSync(sub);
+      writeFileSync(join(root, '.env'), 'ROOT_ONLY=root\nSHARED=root\nHOME=from-file\n');
+      writeFileSync(join(sub, '.env'), 'SHARED=folder\n');
+      const vars = dotenvFor(sub, root);
+      expect(vars).toEqual({ ROOT_ONLY: 'root', SHARED: 'folder', HOME: 'from-file' });
+      const env = childEnv({ HOME: '/real' }, vars);
+      expect(env).toEqual({ ROOT_ONLY: 'root', SHARED: 'folder', HOME: '/real' });
+      expect(dotenvFor(join(root, 'nowhere'))).toEqual({});
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
@@ -104,17 +140,71 @@ describe('Runner (spawns node)', () => {
     const out = await new Runner().run({ file, nodePath: node, source: 'console.log("✅ 2");\n"kata";\nconst s = "x"; //?\n' });
     expect(out.kind).toBe('ok');
     if (out.kind !== 'ok') return;
-    expect(out.results.get(1)).toEqual({ values: ['✅ 2'], count: 1 });
-    expect(out.results.get(2)).toEqual({ values: ['"kata"'], count: 1 });
-    expect(out.results.get(3)).toEqual({ values: ['x'], count: 1 });
+    expect(out.results.get(1)).toMatchObject({ values: ['✅ 2'], count: 1 });
+    expect(out.results.get(2)).toMatchObject({ values: ['"kata"'], count: 1 });
+    expect(out.results.get(3)).toMatchObject({ values: ['x'], count: 1 });
     expect(leftovers()).toEqual([]);
+  });
+
+  it('carries the structured value through Results', async () => {
+    const out = await new Runner().run({ file, nodePath: node, source: 'const o = { a: [1, { b: new Set([2]) }] };\no;\n' });
+    expect(out.kind).toBe('ok');
+    if (out.kind !== 'ok') return;
+    const r = out.results.get(2);
+    expect(r).toEqual({
+      values: ['{ a: [1, { b: Set(1) { 2 } }] }'],
+      trees: [
+        {
+          kind: 'object',
+          size: 1,
+          entries: [
+            {
+              key: 'a',
+              value: {
+                kind: 'array',
+                length: 2,
+                items: [
+                  { kind: 'number', value: 1 },
+                  { kind: 'object', size: 1, entries: [{ key: 'b', value: { kind: 'set', size: 1, items: [{ kind: 'number', value: 2 }] } }] },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+      count: 1,
+    });
+  });
+
+  it('passes .env vars from the file folder and the workspace root to the run', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'liverun-envrun-'));
+    try {
+      const sub = join(root, 'katas');
+      mkdirSync(sub);
+      writeFileSync(join(root, '.env'), 'LR_ROOT=root\nLR_SHARED=root\n');
+      writeFileSync(join(sub, '.env'), 'LR_SHARED=folder\nPATH=/nowhere\n');
+      const out = await new Runner().run({
+        file: join(sub, 'kata.ts'),
+        workspaceRoot: root,
+        nodePath: node,
+        source: 'process.env.LR_ROOT;\nprocess.env.LR_SHARED;\nprocess.env.PATH === "/nowhere";\n',
+      });
+      expect(out.kind).toBe('ok');
+      if (out.kind !== 'ok') return;
+      expect(out.results.get(1)).toMatchObject({ values: ['"root"'] });
+      expect(out.results.get(2)).toMatchObject({ values: ['"folder"'] });
+      expect(out.results.get(3)).toMatchObject({ values: ['false'] });
+      expect(readdirSync(sub).filter((f) => f.startsWith('.liverun-'))).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('runs a file with an enum through the retry', async () => {
     const out = await new Runner().run({ file, nodePath: node, source: 'enum C { A, B }\nC.B;\nconst o: any = undefined;\no.boom;\n' });
     expect(out.kind).toBe('error');
     if (out.kind !== 'error') return;
-    expect(out.results.get(2)).toEqual({ values: ['1'], count: 1 });
+    expect(out.results.get(2)).toMatchObject({ values: ['1'], count: 1 });
     expect(out.line).toBe(4);
     expect(leftovers()).toEqual([]);
   });
@@ -128,7 +218,7 @@ describe('Runner (spawns node)', () => {
     const out = await new Runner().run({ file, nodePath: node, timeoutMs: 1000, source: '1 + 1;\nwhile (true) {}\n' });
     expect(out.kind).toBe('timeout');
     if (out.kind !== 'timeout') return;
-    expect(out.results.get(1)).toEqual({ values: ['2'], count: 1 });
+    expect(out.results.get(1)).toMatchObject({ values: ['2'], count: 1 });
     expect(leftovers()).toEqual([]);
   });
 

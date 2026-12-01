@@ -1,7 +1,7 @@
 {
   "name": "liverun",
   "displayName": "LiveRun: TypeScript playground with inline values",
-  "description": "Runs your TypeScript file as you type and shows values inline: top-level expressions, console.log and //? markers.",
+  "description": "Runs your TypeScript file as you type and shows values inline: top-level expressions, console.log, //? and /*?*/ markers.",
   "version": "0.1.0",
   "publisher": "alfredoperez",
   "license": "MIT",
@@ -28,15 +28,26 @@
       {
         "command": "liverun.enableForFile",
         "title": "LiveRun: turn on for this file"
+      },
+      {
+        "command": "liverun.disableForFile",
+        "title": "LiveRun: turn off for this file"
+      },
+      {
+        "command": "liverun.newScratch",
+        "title": "LiveRun: new scratch file"
       }
     ],
     "configuration": {
       "title": "LiveRun",
       "properties": {
-        "liverun.fileRegex": {
-          "type": "string",
-          "default": "coding-practice.*\\.ts$",
-          "description": "LiveRun runs on files whose full path matches this regular expression."
+        "liverun.include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Globs of TypeScript files LiveRun runs on by itself, absolute or relative to the workspace folder (e.g. `**/katas/*.ts`). Empty (the default): only files turned on with **LiveRun: turn on for this file**, and scratch files."
         },
         "liverun.debounceMs": {
           "type": "number",

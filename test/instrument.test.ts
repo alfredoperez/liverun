@@ -3,9 +3,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { instrument } from '../src/instrument';
+import { instrument, transformText } from '../src/instrument';
+import type { ValueTree } from '../src/valueTree';
 
 type Hit = { line: number; value?: string; error?: string };
+type RawHit = Hit & { tree?: ValueTree };
 
 /** A node that strips types natively: LIVERUN_NODE, else the first candidate on v22.18+. */
 const NODE = (() => {
@@ -25,13 +27,21 @@ const NODE = (() => {
 const dir = mkdtempSync(join(tmpdir(), 'liverun-test-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-function run(fixture: string): { hits: Hit[]; status: number | null; stderr: string } {
+/** Runs a fixture. `hits` are the one-line summaries; `trees` the structured values, by hit. */
+function run(fixture: string): { hits: Hit[]; trees: (ValueTree | undefined)[]; status: number | null; stderr: string; bytes: number[] } {
   const source = readFileSync(join(__dirname, 'fixtures', fixture), 'utf8');
   const file = join(dir, fixture);
   writeFileSync(file, instrument(source, fixture));
-  const res = spawnSync(NODE, ['--no-warnings', file], { cwd: dir, encoding: 'utf8', timeout: 10_000 });
+  const res = spawnSync(NODE, ['--no-warnings', file], { cwd: dir, encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024 * 1024 });
   const lines = res.stdout.split('\n').filter((l) => l.length > 0);
-  return { hits: lines.map((l) => JSON.parse(l) as Hit), status: res.status, stderr: res.stderr };
+  const raw = lines.map((l) => JSON.parse(l) as RawHit);
+  return {
+    hits: raw.map(({ tree: _tree, ...hit }) => hit),
+    trees: raw.map((h) => h.tree),
+    status: res.status,
+    stderr: res.stderr,
+    bytes: lines.map((l) => l.length),
+  };
 }
 
 const v = (line: number, value: string): Hit => ({ line, value });
@@ -125,6 +135,137 @@ describe(`instrument (run with ${NODE})`, () => {
       v(23, '[Function: first]'),
       v(24, '7'),
     ]);
+  });
+});
+
+describe('structured values', () => {
+  const num = (value: number): ValueTree => ({ kind: 'number', value });
+
+  it('carries a 50-key nested object whole', () => {
+    const { trees, hits } = run('11-big-object.ts');
+    expect(hits[0].line).toBe(7);
+    const t = trees[0]!;
+    expect(t.kind).toBe('object');
+    if (t.kind !== 'object') return;
+    expect(t.size).toBe(50);
+    expect(t.entries).toHaveLength(50);
+    expect(t.entries[49]).toEqual({
+      key: 'key49',
+      value: {
+        kind: 'object',
+        size: 3,
+        entries: [
+          { key: 'id', value: num(49) },
+          { key: 'tags', value: { kind: 'array', length: 2, items: [{ kind: 'string', value: 'a' }, { kind: 'string', value: 'b' }] } },
+          {
+            key: 'meta',
+            value: {
+              kind: 'object',
+              size: 2,
+              entries: [
+                { key: 'level', value: num(2) },
+                {
+                  key: 'inner',
+                  value: {
+                    kind: 'object',
+                    size: 2,
+                    entries: [
+                      { key: 'level', value: num(3) },
+                      {
+                        key: 'leaf',
+                        value: { kind: 'object', size: 2, entries: [{ key: 'level', value: num(4) }, { key: 'ok', value: { kind: 'boolean', value: true } }] },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    // the one-line summary stays short
+    expect(hits[0].value!.length).toBeLessThanOrEqual(200);
+  });
+
+  it('expands 8 levels, then cuts with a label', () => {
+    const { trees } = run('11-big-object.ts');
+    let t = trees[1]!;
+    for (let level = 1; level <= 8; level++) {
+      expect(t.kind).toBe('object');
+      if (t.kind !== 'object') return;
+      t = t.entries[0].value;
+    }
+    expect(t).toEqual({ kind: 'cut', reason: 'depth', label: 'Object' });
+  });
+
+  it('caps a huge value near 100 KB and says how much there was', () => {
+    const { trees, bytes } = run('11-big-object.ts');
+    const t = trees[2]!;
+    expect(t.kind).toBe('array');
+    if (t.kind !== 'array') return;
+    expect(t.length).toBe(50_000);
+    expect(t.items.length).toBeGreaterThan(100);
+    expect(t.items.length).toBeLessThan(50_000);
+    expect(bytes[2]).toBeLessThan(160_000);
+  });
+
+  it('marks a cycle with a ref to the ancestor', () => {
+    const { trees } = run('09-cycle.ts');
+    expect(trees[0]).toEqual({
+      kind: 'object',
+      size: 2,
+      id: 1,
+      entries: [
+        { key: 'id', value: num(1) },
+        {
+          key: 'next',
+          value: { kind: 'object', size: 2, entries: [{ key: 'id', value: num(2) }, { key: 'next', value: { kind: 'circular', ref: 1 } }] },
+        },
+      ],
+    });
+  });
+
+  it('marks class instances, Map, Set and functions', () => {
+    const cls = run('07-class.ts').trees;
+    expect(cls[0]).toMatchObject({ kind: 'object', className: 'Stack', size: 1 });
+    expect(cls[2]).toEqual({ kind: 'function', name: 'Stack', isClass: true });
+    const ms = run('08-map-set.ts').trees;
+    expect(ms[0]).toMatchObject({ kind: 'map', size: 2, entries: [{ key: { kind: 'string', value: '/' }, value: num(2) }, {}] });
+    expect(ms[1]).toEqual({ kind: 'set', size: 2, items: [{ kind: 'string', value: 'x' }, { kind: 'string', value: 'y' }] });
+  });
+
+  it('gives console.log with several arguments one tree per argument', () => {
+    const { trees } = run('03-foreach-log.ts');
+    expect(trees[0]).toEqual({ kind: 'args', items: [{ kind: 'string', value: 'a' }, num(10)] });
+  });
+});
+
+describe('$ transforms and /*?*/', () => {
+  it('reports the //? expression with $ bound to the value; a note or a throw does not break the run', () => {
+    const { hits, status } = run('12-transform.ts');
+    expect(status).toBe(0);
+    expect(hits).toEqual([
+      v(7, "['Ann', 'Bo']"),
+      v(8, '112'),
+      v(9, '2'),
+      v(10, "$ failed: TypeError: Cannot read properties of undefined (reading 'boom')"),
+      v(11, "[{ name: 'Ann', age: 31 }, { name: 'Bo', age: 25 }]"),
+    ]);
+  });
+
+  it('reports the expression after /*?*/, mid-line, instead of the statement', () => {
+    const { hits, status } = run('13-inline-marker.ts');
+    expect(status).toBe(0);
+    expect(hits).toEqual([v(7, '2'), v(8, '5'), v(9, '30'), v(10, '6')]);
+  });
+
+  it('accepts only a single expression after the marker', () => {
+    expect(transformText(' $.map(u => u.name) ')).toBe('$.map(u => u.name)');
+    expect(transformText('$ * 2 // why')).toBe('$ * 2');
+    expect(transformText('this is just a note')).toBeUndefined();
+    expect(transformText('$; process.exit()')).toBeUndefined();
+    expect(transformText('')).toBeUndefined();
   });
 });
 

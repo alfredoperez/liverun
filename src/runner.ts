@@ -1,15 +1,23 @@
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, extname, join } from 'node:path';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import ts from 'typescript';
 import { instrument } from './instrument';
+import type { ValueTree } from './valueTree';
+
+export type { ValueTree } from './valueTree';
 
 /**
  * Runs a kata buffer and turns its JSON lines into values per line. No VS Code in here,
  * so all of it can be driven from a plain node script or a unit test.
  */
 
-export type LineResult = { values: string[]; count: number } | { error: string };
+/**
+ * One line's hits. `values[i]` is the one-line summary of hit i, `trees[i]` its structured
+ * value (`undefined` when the run's tree budget was spent). Both are capped at
+ * MAX_VALUES_PER_LINE, the last slot tracking the latest hit; `count` keeps counting.
+ */
+export type LineResult = { values: string[]; trees: (ValueTree | undefined)[]; count: number } | { error: string };
 export type Results = Map<number, LineResult>;
 
 export type RunOutcome =
@@ -38,7 +46,7 @@ export function tempPathFor(file: string): string {
   return join(dirname(file), `.liverun-${basename(file, extname(file))}.mts`);
 }
 
-type Hit = { line: number; value?: string; error?: string };
+type Hit = { line: number; value?: string; tree?: ValueTree; error?: string };
 
 /** Collects JSON lines into results. Feed it chunks as they arrive. */
 export class OutputParser {
@@ -76,13 +84,20 @@ export class OutputParser {
       return;
     }
     if (typeof hit.value !== 'string') return;
+    const tree = hit.tree && typeof hit.tree === 'object' ? hit.tree : undefined;
     const prev = this.results.get(hit.line);
     if (prev && 'values' in prev) {
       prev.count++;
-      if (prev.values.length < MAX_VALUES_PER_LINE) prev.values.push(hit.value);
-      else prev.values[prev.values.length - 1] = hit.value; // keep the last value current
+      if (prev.values.length < MAX_VALUES_PER_LINE) {
+        prev.values.push(hit.value);
+        prev.trees.push(tree);
+      } else {
+        // keep the last value current
+        prev.values[prev.values.length - 1] = hit.value;
+        prev.trees[prev.trees.length - 1] = tree;
+      }
     } else if (!prev) {
-      this.results.set(hit.line, { values: [hit.value], count: 1 });
+      this.results.set(hit.line, { values: [hit.value], trees: [tree], count: 1 });
     }
   }
 }
@@ -115,6 +130,50 @@ export function parseCompileError(stdout: string, stderr: string, tempFile: stri
 export function firstStderrLine(stderr: string): string {
   const lines = stderr.split('\n').map((l) => l.trim());
   return lines.find((l) => /^\w*Error\b/.test(l)) ?? lines.find((l) => l.length > 0) ?? 'node exited with an error';
+}
+
+// ── .env ─────────────────────────────────────────────────────────────────
+
+/**
+ * Parses a `.env` file: `KEY=value`, `export KEY=value`, `#` comments, single or double
+ * quotes (double quotes understand `\n`), ` # comment` after an unquoted value.
+ */
+export function parseDotenv(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const rawLine of text.split(/\r?\n/)) {
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$/.exec(rawLine);
+    if (!m) continue;
+    let value = m[2].trim();
+    const q = value[0];
+    if ((q === '"' || q === "'") && value.indexOf(q, 1) > 0) {
+      value = value.slice(1, value.indexOf(q, 1));
+      if (q === '"') value = value.replace(/\\n/g, '\n').replace(/\\r/g, '\r').replace(/\\t/g, '\t');
+    } else {
+      value = value.replace(/\s+#.*$/, '').trim();
+    }
+    out[m[1]] = value;
+  }
+  return out;
+}
+
+/** Vars from `<fileDir>/.env`, then `<workspaceRoot>/.env`; the file's folder wins. Missing files are skipped. */
+export function dotenvFor(fileDir: string, workspaceRoot?: string): Record<string, string> {
+  const dirs = [fileDir];
+  if (workspaceRoot && resolve(workspaceRoot) !== resolve(fileDir)) dirs.push(workspaceRoot);
+  const out: Record<string, string> = {};
+  for (const dir of dirs.reverse()) {
+    try {
+      Object.assign(out, parseDotenv(readFileSync(join(dir, '.env'), 'utf8')));
+    } catch {
+      // no .env there
+    }
+  }
+  return out;
+}
+
+/** The child's env: `.env` vars under the existing env, which always wins. */
+export function childEnv(base: NodeJS.ProcessEnv, fileVars: Record<string, string>): NodeJS.ProcessEnv {
+  return { ...fileVars, ...base };
 }
 
 /** Setting first, then Homebrew's node (VS Code's PATH often points at an older nvm one), then PATH. */
@@ -165,6 +224,8 @@ export interface RunOptions {
   source: string;
   nodePath: string;
   timeoutMs?: number;
+  /** Where to look for a second `.env`, after the file's own folder. */
+  workspaceRoot?: string;
 }
 
 interface Attempt {
@@ -207,19 +268,20 @@ export class Runner {
 
   private async exec(opts: RunOptions, gen: number): Promise<RunOutcome> {
     const temp = tempPathFor(opts.file);
+    const env = childEnv(process.env, dotenvFor(dirname(opts.file), opts.workspaceRoot));
     const timeout = opts.timeoutMs ?? TIMEOUT_MS;
     try {
       const instrumented = instrument(opts.source, basename(opts.file));
       writeFileSync(temp, instrumented);
-      let a = await this.attempt(opts.nodePath, ['--no-warnings', temp], temp, timeout, gen);
+      let a = await this.attempt(opts.nodePath, ['--no-warnings', temp], temp, timeout, gen, env);
 
       if (!a.cancelled && a.code !== 0 && a.parser.hits === 0 && needsTypeTransform(a.stderr)) {
         if (gen !== this.generation) return CANCELLED;
         if (supportsTransformTypesFlag(opts.nodePath)) {
-          a = await this.attempt(opts.nodePath, ['--no-warnings', '--experimental-transform-types', temp], temp, timeout, gen);
+          a = await this.attempt(opts.nodePath, ['--no-warnings', '--experimental-transform-types', temp], temp, timeout, gen, env);
         } else {
           writeFileSync(temp, transpileTypes(instrumented, temp));
-          a = await this.attempt(opts.nodePath, ['--no-warnings', '--enable-source-maps', temp], temp, timeout, gen);
+          a = await this.attempt(opts.nodePath, ['--no-warnings', '--enable-source-maps', temp], temp, timeout, gen, env);
         }
       }
       return toOutcome(a, temp);
@@ -230,7 +292,7 @@ export class Runner {
     }
   }
 
-  private attempt(node: string, args: string[], temp: string, timeoutMs: number, gen: number): Promise<Attempt> {
+  private attempt(node: string, args: string[], temp: string, timeoutMs: number, gen: number, env: NodeJS.ProcessEnv): Promise<Attempt> {
     return new Promise((resolve) => {
       const started = Date.now();
       const parser = new OutputParser();
@@ -238,7 +300,7 @@ export class Runner {
       let stderr = '';
       let timedOut = false;
       let spawnError: string | undefined;
-      const child = spawn(node, args, { cwd: dirname(temp), stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(node, args, { cwd: dirname(temp), env, stdio: ['ignore', 'pipe', 'pipe'] });
       this.child = child;
 
       const timer = setTimeout(() => {
