@@ -129,6 +129,49 @@ describe('retry and compile decisions', () => {
   });
 });
 
+describe('resolveNodePath', () => {
+  type Call = { cmd: string; args: string[] };
+  const lookup = (platform: NodeJS.Platform, files: string[], out: string | Error, calls: Call[] = []) => ({
+    platform,
+    exists: (p: string) => files.includes(p),
+    exec: (cmd: string, args: string[]) => {
+      calls.push({ cmd, args });
+      if (out instanceof Error) throw out;
+      return out;
+    },
+  });
+
+  it('uses the setting first, trimmed, without looking further', () => {
+    const calls: Call[] = [];
+    expect(resolveNodePath('  /x/node ', lookup('darwin', ['/opt/homebrew/bin/node'], '/y/node', calls))).toBe('/x/node');
+    expect(calls).toEqual([]);
+  });
+
+  it('on macOS prefers Homebrew, then /usr/local, before PATH', () => {
+    expect(resolveNodePath('', lookup('darwin', ['/opt/homebrew/bin/node', '/usr/local/bin/node'], '/nvm/node'))).toBe('/opt/homebrew/bin/node');
+    expect(resolveNodePath('', lookup('darwin', ['/usr/local/bin/node'], '/nvm/node'))).toBe('/usr/local/bin/node');
+    expect(resolveNodePath('', lookup('darwin', [], '/nvm/node\n'))).toBe('/nvm/node');
+  });
+
+  it('on Windows asks `where node` and takes the first line', () => {
+    const calls: Call[] = [];
+    const out = 'C:\\Program Files\\nodejs\\node.exe\r\nC:\\other\\node.exe\r\n';
+    expect(resolveNodePath(undefined, lookup('win32', ['/opt/homebrew/bin/node'], out, calls))).toBe('C:\\Program Files\\nodejs\\node.exe');
+    expect(calls).toEqual([{ cmd: 'where', args: ['node'] }]);
+  });
+
+  it('on Linux skips the macOS paths and asks `which node`', () => {
+    const calls: Call[] = [];
+    expect(resolveNodePath(undefined, lookup('linux', ['/opt/homebrew/bin/node'], '/usr/bin/node\n', calls))).toBe('/usr/bin/node');
+    expect(calls).toEqual([{ cmd: 'which', args: ['node'] }]);
+  });
+
+  it('falls back to plain `node` when the lookup fails or prints nothing', () => {
+    expect(resolveNodePath('', lookup('linux', [], new Error('not found')))).toBe('node');
+    expect(resolveNodePath('', lookup('win32', [], '\r\n'))).toBe('node');
+  });
+});
+
 describe('Runner (spawns node)', () => {
   const node = resolveNodePath(process.env.LIVERUN_NODE)!;
   const dir = mkdtempSync(join(tmpdir(), 'liverun-runner-'));

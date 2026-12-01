@@ -176,16 +176,41 @@ export function childEnv(base: NodeJS.ProcessEnv, fileVars: Record<string, strin
   return { ...fileVars, ...base };
 }
 
-/** Setting first, then Homebrew's node (VS Code's PATH often points at an older nvm one), then PATH. */
-export function resolveNodePath(setting?: string): string | undefined {
+/** What resolveNodePath looks at, injectable so tests can pretend to be another OS. */
+export interface NodeLookup {
+  platform: NodeJS.Platform;
+  exists: (path: string) => boolean;
+  /** Runs a command and returns its stdout; throws when it fails. */
+  exec: (cmd: string, args: string[]) => string;
+}
+
+const defaultLookup: NodeLookup = {
+  platform: process.platform,
+  exists: existsSync,
+  exec: (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', timeout: 3000, windowsHide: true }),
+};
+
+const MAC_NODES = ['/opt/homebrew/bin/node', '/usr/local/bin/node'];
+
+/**
+ * The setting first. On macOS, Homebrew's node (VS Code's PATH often points at an older nvm
+ * one). Then `where node` on Windows or `which node` elsewhere, first line. Last, plain `node`,
+ * so spawn resolves it from PATH.
+ */
+export function resolveNodePath(setting?: string, lookup: NodeLookup = defaultLookup): string {
   if (setting && setting.trim()) return setting.trim();
-  if (existsSync('/opt/homebrew/bin/node')) return '/opt/homebrew/bin/node';
-  try {
-    const found = execFileSync('which', ['node'], { encoding: 'utf8' }).trim();
-    return found || undefined;
-  } catch {
-    return undefined;
+  if (lookup.platform === 'darwin') {
+    const found = MAC_NODES.find((p) => lookup.exists(p));
+    if (found) return found;
   }
+  try {
+    const out = lookup.exec(lookup.platform === 'win32' ? 'where' : 'which', ['node']);
+    const first = out.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0);
+    if (first) return first;
+  } catch {
+    // not on PATH as far as the shell knows; let spawn try
+  }
+  return 'node';
 }
 
 const transformFlagSupport = new Map<string, boolean>();

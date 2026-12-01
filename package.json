@@ -4,16 +4,41 @@
   "description": "Runs your TypeScript file as you type and shows values inline: top-level expressions, console.log, //? and /*?*/ markers.",
   "version": "0.2.0",
   "publisher": "alfredoperez",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#E6EEF8",
+    "theme": "light"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/alfredoperez/liverun.git"
   },
+  "homepage": "https://github.com/alfredoperez/liverun#readme",
+  "bugs": {
+    "url": "https://github.com/alfredoperez/liverun/issues"
+  },
+  "qna": "marketplace",
   "engines": {
     "vscode": "^1.95.0"
   },
   "categories": [
+    "Programming Languages",
+    "Debuggers",
     "Other"
+  ],
+  "keywords": [
+    "playground",
+    "scratchpad",
+    "quokka",
+    "runjs",
+    "inline values",
+    "live",
+    "repl",
+    "typescript",
+    "kata",
+    "console.log",
+    "evaluate"
   ],
   "activationEvents": [
     "onLanguage:typescript"
@@ -78,7 +103,7 @@
         "liverun.nodePath": {
           "type": "string",
           "default": "",
-          "description": "Path to the node binary that runs katas (needs native type stripping, v22.18+). Empty: /opt/homebrew/bin/node if it exists, else the node on PATH."
+          "description": "Path to the node binary that runs your files (needs native type stripping, v22.18+). Empty: on macOS /opt/homebrew/bin/node or /usr/local/bin/node if present, else the node on PATH."
         },
         "liverun.sidePanel": {
           "type": "boolean",
