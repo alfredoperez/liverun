@@ -1,6 +1,11 @@
 **
 !dist/extension.js
-!media/**
+!media/icon.png
+!media/panel.css
+!media/panel.js
+!media/pass-*.svg
+!media/fail-*.svg
 !package.json
 !README.md
+!CHANGELOG.md
 !LICENSE
