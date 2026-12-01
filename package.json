@@ -1,13 +1,13 @@
 {
-  "name": "livets",
-  "displayName": "livets",
-  "description": "Live inline values for TypeScript katas: top-level expressions, console.log and //? markers as ghost text.",
-  "version": "0.0.2",
+  "name": "liverun",
+  "displayName": "LiveRun: TypeScript playground with inline values",
+  "description": "Runs your TypeScript file as you type and shows values inline: top-level expressions, console.log and //? markers.",
+  "version": "0.1.0",
   "publisher": "alfredoperez",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/alfredoperez/livets.git"
+    "url": "https://github.com/alfredoperez/liverun.git"
   },
   "engines": {
     "vscode": "^1.95.0"
@@ -22,29 +22,29 @@
   "contributes": {
     "commands": [
       {
-        "command": "livets.toggle",
-        "title": "livets: turn on/off"
+        "command": "liverun.toggle",
+        "title": "LiveRun: turn on/off"
       },
       {
-        "command": "livets.enableForFile",
-        "title": "livets: turn on for this file"
+        "command": "liverun.enableForFile",
+        "title": "LiveRun: turn on for this file"
       }
     ],
     "configuration": {
-      "title": "livets",
+      "title": "LiveRun",
       "properties": {
-        "livets.fileRegex": {
+        "liverun.fileRegex": {
           "type": "string",
           "default": "coding-practice.*\\.ts$",
-          "description": "livets runs on files whose full path matches this regular expression."
+          "description": "LiveRun runs on files whose full path matches this regular expression."
         },
-        "livets.debounceMs": {
+        "liverun.debounceMs": {
           "type": "number",
           "default": 400,
           "minimum": 0,
           "description": "Milliseconds to wait after the last edit before re-running the file."
         },
-        "livets.nodePath": {
+        "liverun.nodePath": {
           "type": "string",
           "default": "",
           "description": "Path to the node binary that runs katas (needs native type stripping, v22.18+). Empty: /opt/homebrew/bin/node if it exists, else the node on PATH."

@@ -1,29 +1,24 @@
-# livets
+# LiveRun
 
-Live inline values for TypeScript katas in VS Code. A small replacement for Quokka's
-auto-start in `coding-practice`: the value of each top-level expression, each
-`console.log`, and each `//?` line, as ghost text that updates while you type.
+A TypeScript playground with inline values, in VS Code. LiveRun runs the file as you type
+and shows the value of each top-level expression, each `console.log`, and each `//?` line
+as ghost text after the line.
 
 Local only. Installed from a VSIX:
 
 ```sh
 npm install
 npm run package
-code --install-extension livets-0.0.1.vsix
+code --install-extension liverun-0.1.0.vsix
 ```
 
 ## Settings
 
-- `livets.fileRegex` (default `coding-practice.*\.ts$`): files livets runs on.
-- `livets.debounceMs` (default `400`): wait after the last edit before re-running.
+- `liverun.fileRegex` (default `coding-practice.*\.ts$`): files LiveRun runs on.
+- `liverun.debounceMs` (default `400`): wait after the last edit before re-running.
+- `liverun.nodePath` (default empty): the node binary to run files with.
 
 ## Commands
 
-- `livets: turn on/off`
-- `livets: turn on for this file`
-
-## Status
-
-- L2 scaffold: status bar item, commands, settings.
-- L3 probe transform: `src/instrument.ts`, tested with vitest.
-- Runner and decorations: not yet.
+- `LiveRun: turn on/off`
+- `LiveRun: turn on for this file`

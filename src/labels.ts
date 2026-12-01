@@ -13,7 +13,7 @@ export function hitLabel(values: string[], count: number): string {
 
 /** Markdown for the hover on a value: every value, one per line (capped). */
 export function hoverMarkdown(values: string[], count: number): string {
-  const head = count > 1 ? `**livets** · ${count} hits\n\n` : '**livets**\n\n';
+  const head = count > 1 ? `**LiveRun** · ${count} hits\n\n` : '**LiveRun**\n\n';
   const list = values.slice(0, HOVER_MAX);
   const lines = list.map((v, i) => (count > 1 ? `${String(i + 1).padStart(String(list.length).length)}  ${v}` : v));
   const rest = count - list.length;

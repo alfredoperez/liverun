@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { Decorations } from './decorations';
 import { type Results, type RunOutcome, Runner, TIMEOUT_MS, resolveNodePath, valueLineCount } from './runner';
 
-const ENABLED_KEY = 'livets.enabled';
+const ENABLED_KEY = 'liverun.enabled';
 const STALE_AFTER_MS = 150;
 
 type Status =
@@ -14,7 +14,7 @@ type Status =
   | { kind: 'compile'; line: number; message: string }
   | { kind: 'failed'; message: string };
 
-/** What livets knows about one document. */
+/** What LiveRun knows about one document. */
 export interface DocState {
   results: Results;
   /** Values are from an older version of the buffer (a run is in flight, or the last one did not parse). */
@@ -31,11 +31,11 @@ export function activate(context: vscode.ExtensionContext): void {
   let timer: NodeJS.Timeout | undefined;
 
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
-  item.command = 'livets.toggle';
+  item.command = 'liverun.toggle';
   const decorations = new Decorations();
   context.subscriptions.push(item, decorations);
 
-  const config = () => vscode.workspace.getConfiguration('livets');
+  const config = () => vscode.workspace.getConfiguration('liverun');
 
   const inScope = (doc: vscode.TextDocument | undefined): doc is vscode.TextDocument => {
     if (!doc || doc.uri.scheme !== 'file') return false;
@@ -75,7 +75,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const nodePath = resolveNodePath(config().get<string>('nodePath', ''));
     const s = stateOf(doc);
     if (!nodePath) {
-      s.status = { kind: 'failed', message: 'node not found. Set livets.nodePath.' };
+      s.status = { kind: 'failed', message: 'node not found. Set liverun.nodePath.' };
       render();
       return;
     }
@@ -115,13 +115,13 @@ export function activate(context: vscode.ExtensionContext): void {
   };
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('livets.toggle', async () => {
+    vscode.commands.registerCommand('liverun.toggle', async () => {
       enabled = !enabled;
       await context.globalState.update(ENABLED_KEY, enabled);
       if (enabled) runActive();
       else await turnOff();
     }),
-    vscode.commands.registerCommand('livets.enableForFile', async () => {
+    vscode.commands.registerCommand('liverun.enableForFile', async () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor) return;
       enabledFiles.add(editor.document.uri.toString());
@@ -139,7 +139,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.workspace.onDidCloseTextDocument((doc) => states.delete(doc.uri.toString())),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('livets')) runActive();
+      if (e.affectsConfiguration('liverun')) runActive();
     }),
     { dispose: () => void runner.stop() },
   );
@@ -179,39 +179,39 @@ function apply(s: DocState, out: RunOutcome): void {
 /** Status bar wording, per the StatusBar board. */
 function statusView(enabled: boolean, status: Status): { text: string; tooltip: string; color?: vscode.ThemeColor } {
   if (!enabled) {
-    return { text: '$(zap) livets off', tooltip: 'livets is off. Click to turn on.', color: new vscode.ThemeColor('disabledForeground') };
+    return { text: '$(zap) LiveRun off', tooltip: 'LiveRun is off. Click to turn on.', color: new vscode.ThemeColor('disabledForeground') };
   }
   const error = new vscode.ThemeColor('errorForeground');
   switch (status.kind) {
     case 'idle':
-      return { text: '$(zap) livets', tooltip: 'livets is on. Click to turn off.' };
+      return { text: '$(zap) LiveRun', tooltip: 'LiveRun is on. Click to turn off.' };
     case 'done':
       return {
-        text: `$(zap) livets · ${status.values} ${status.values === 1 ? 'value' : 'values'} · ${status.ms} ms`,
-        tooltip: 'livets is on. Click to turn off.',
+        text: `$(zap) LiveRun · ${status.values} ${status.values === 1 ? 'value' : 'values'} · ${status.ms} ms`,
+        tooltip: 'LiveRun is on. Click to turn off.',
       };
     case 'running':
-      return { text: '$(sync~spin) livets · running…', tooltip: 'livets is running this file. Click to turn off.' };
+      return { text: '$(sync~spin) LiveRun · running…', tooltip: 'LiveRun is running this file. Click to turn off.' };
     case 'error':
       return {
-        text: status.line > 0 ? `$(error) livets · error on line ${status.line}` : '$(error) livets · error',
+        text: status.line > 0 ? `$(error) LiveRun · error on line ${status.line}` : '$(error) LiveRun · error',
         tooltip: status.message,
         color: error,
       };
     case 'timeout':
       return {
-        text: `$(clock) livets · stopped after ${TIMEOUT_MS / 1000} s`,
+        text: `$(clock) LiveRun · stopped after ${TIMEOUT_MS / 1000} s`,
         tooltip: `The file ran longer than ${TIMEOUT_MS / 1000} s and was stopped. An endless loop?`,
         color: new vscode.ThemeColor('charts.orange'),
       };
     case 'compile':
       return {
-        text: `$(error) livets · syntax error on line ${status.line}, showing last good values`,
+        text: `$(error) LiveRun · syntax error on line ${status.line}, showing last good values`,
         tooltip: status.message,
         color: error,
       };
     case 'failed':
-      return { text: '$(error) livets · could not run', tooltip: status.message, color: error };
+      return { text: '$(error) LiveRun · could not run', tooltip: status.message, color: error };
   }
 }
 

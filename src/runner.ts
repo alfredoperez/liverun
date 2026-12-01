@@ -33,9 +33,9 @@ const MAX_STDERR = 64 * 1024;
 
 // ── pure helpers ─────────────────────────────────────────────────────────
 
-/** `.livets-<name>.mts` next to the original, so relative imports resolve and it loads as ESM. */
+/** `.liverun-<name>.mts` next to the original, so relative imports resolve and it loads as ESM. */
 export function tempPathFor(file: string): string {
-  return join(dirname(file), `.livets-${basename(file, extname(file))}.mts`);
+  return join(dirname(file), `.liverun-${basename(file, extname(file))}.mts`);
 }
 
 type Hit = { line: number; value?: string; error?: string };

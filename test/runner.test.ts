@@ -15,7 +15,7 @@ import {
   valueLineCount,
 } from '../src/runner';
 
-const ENUM_STDERR = `file:///k/.livets-kata.mts:1
+const ENUM_STDERR = `file:///k/.liverun-kata.mts:1
 enum C { A, B }
 ^^^^^^^^^^^^^^^
 
@@ -28,7 +28,7 @@ const SYNTAX_STDERR = `node:internal/modules/run_main:107
     triggerUncaughtException(
     ^
 
-file:///k/.livets-kata.mts:2
+file:///k/.liverun-kata.mts:2
 words.map((w) => w.toUpperCase();
                                 ^
 
@@ -75,11 +75,11 @@ describe('retry and compile decisions', () => {
   });
 
   it('reads a compile error line and message from stderr', () => {
-    expect(parseCompileError('', SYNTAX_STDERR, '/k/.livets-kata.mts')).toEqual({ line: 2, message: "Expected ',', got ';'" });
+    expect(parseCompileError('', SYNTAX_STDERR, '/k/.liverun-kata.mts')).toEqual({ line: 2, message: "Expected ',', got ';'" });
   });
 
   it('is not a compile error once the file printed something', () => {
-    expect(parseCompileError('{"line":1,"value":"1"}\n', SYNTAX_STDERR, '/k/.livets-kata.mts')).toBeUndefined();
+    expect(parseCompileError('{"line":1,"value":"1"}\n', SYNTAX_STDERR, '/k/.liverun-kata.mts')).toBeUndefined();
   });
 
   it('picks the error line out of a raw crash', () => {
@@ -89,16 +89,16 @@ describe('retry and compile decisions', () => {
   });
 
   it('names the temp file after the kata, next to it', () => {
-    expect(tempPathFor('/k/katas/2026-07-27.ts')).toBe('/k/katas/.livets-2026-07-27.mts');
+    expect(tempPathFor('/k/katas/2026-07-27.ts')).toBe('/k/katas/.liverun-2026-07-27.mts');
   });
 });
 
 describe('Runner (spawns node)', () => {
-  const node = resolveNodePath(process.env.LIVETS_NODE)!;
-  const dir = mkdtempSync(join(tmpdir(), 'livets-runner-'));
+  const node = resolveNodePath(process.env.LIVERUN_NODE)!;
+  const dir = mkdtempSync(join(tmpdir(), 'liverun-runner-'));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'kata.ts');
-  const leftovers = () => readdirSync(dir).filter((f) => f.startsWith('.livets-'));
+  const leftovers = () => readdirSync(dir).filter((f) => f.startsWith('.liverun-'));
 
   it('renders console.log strings unquoted and expression strings quoted', async () => {
     const out = await new Runner().run({ file, nodePath: node, source: 'console.log("✅ 2");\n"kata";\nconst s = "x"; //?\n' });

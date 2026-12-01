@@ -7,9 +7,9 @@ import { instrument } from '../src/instrument';
 
 type Hit = { line: number; value?: string; error?: string };
 
-/** A node that strips types natively: LIVETS_NODE, else the first candidate on v22.18+. */
+/** A node that strips types natively: LIVERUN_NODE, else the first candidate on v22.18+. */
 const NODE = (() => {
-  const candidates = [process.env.LIVETS_NODE, '/opt/homebrew/bin/node', 'node'].filter(Boolean) as string[];
+  const candidates = [process.env.LIVERUN_NODE, '/opt/homebrew/bin/node', 'node'].filter(Boolean) as string[];
   for (const bin of candidates) {
     if (bin.startsWith('/') && !existsSync(bin)) continue;
     try {
@@ -19,10 +19,10 @@ const NODE = (() => {
       continue;
     }
   }
-  throw new Error('No node with native type stripping found. Set LIVETS_NODE.');
+  throw new Error('No node with native type stripping found. Set LIVERUN_NODE.');
 })();
 
-const dir = mkdtempSync(join(tmpdir(), 'livets-test-'));
+const dir = mkdtempSync(join(tmpdir(), 'liverun-test-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function run(fixture: string): { hits: Hit[]; status: number | null; stderr: string } {

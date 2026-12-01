@@ -19,7 +19,7 @@ describe('hitLabel', () => {
 
 describe('hoverMarkdown', () => {
   it('lists every value, numbered, for a line hit many times', () => {
-    expect(hoverMarkdown(['1', '5'], 2)).toBe('**livets** · 2 hits\n\n```text\n1  1\n2  5\n```');
+    expect(hoverMarkdown(['1', '5'], 2)).toBe('**LiveRun** · 2 hits\n\n```text\n1  1\n2  5\n```');
   });
 
   it('says how many more when capped', () => {
