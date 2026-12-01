@@ -54,6 +54,21 @@ function trusted(md: string): vscode.MarkdownString {
   return m;
 }
 
+/**
+ * The hover for one source line, or undefined when the line has no result. Served by a hover
+ * provider for the whole line: a hover attached to the zero-width spot where the value is drawn
+ * is hard to hit with the mouse and never answers "Show Hover" from the keyboard.
+ */
+export function hoverFor(results: Results, line: number, uri: string): vscode.MarkdownString | undefined {
+  const r = results.get(line);
+  if (!r) return undefined;
+  if ('error' in r) return new vscode.MarkdownString().appendCodeblock(r.error, 'text');
+  const check = lineCheck(r);
+  return trusted(
+    check && !check.pass ? failHover(line, uri, check) : valueHover({ line, uri, values: r.values, trees: r.trees, count: r.count }),
+  );
+}
+
 export class Decorations implements vscode.Disposable {
   /** Gutter dots for lines whose last value is a check (boards 8 and 10). */
   private readonly pass: vscode.TextEditorDecorationType;
@@ -122,7 +137,6 @@ export class Decorations implements vscode.Disposable {
       if ('error' in r) {
         errors.push({
           range: doc.lineAt(line - 1).range,
-          hoverMessage: new vscode.MarkdownString().appendCodeblock(r.error, 'text'),
           renderOptions: { after: { contentText: `⊘ ${truncate(r.error, 160)}` } },
         });
         continue;
@@ -130,10 +144,7 @@ export class Decorations implements vscode.Disposable {
       const check = lineCheck(r);
       const lineRange = doc.lineAt(line - 1).range;
       if (check) (check.pass ? passes : fails).push({ range: lineRange });
-      const hover = trusted(
-        check && !check.pass ? failHover(line, uri, check) : valueHover({ line, uri, values: r.values, trees: r.trees, count: r.count }),
-      );
-      const shown = { range: at, hoverMessage: hover, renderOptions: { before: { contentText: r.values[r.values.length - 1] } } };
+      const shown = { range: at, renderOptions: { before: { contentText: r.values[r.values.length - 1] } } };
       (check && !check.pass ? failValues : values).push(shown);
       if (r.count > 1) {
         counts.push({ range: at, renderOptions: { after: { contentText: hitLabel(r.values, r.count) } } });

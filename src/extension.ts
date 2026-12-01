@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { lineCheck } from './checks';
-import { Decorations } from './decorations';
+import { Decorations, hoverFor } from './decorations';
 import { COPY_COMMAND, type CopyWhat, PANEL_COMMAND, valueText } from './hover';
 import { SidePanel } from './panel';
 import { type Results, type RunOutcome, Runner, TIMEOUT_MS, resolveNodePath } from './runner';
@@ -254,6 +254,17 @@ export function activate(context: vscode.ExtensionContext): void {
       render();
       if (typeof line === 'number') panel.focus(line);
     }),
+    vscode.languages.registerHoverProvider(
+      { language: 'typescript' },
+      {
+        provideHover(doc, pos) {
+          if (!enabled || !inScope(doc)) return undefined;
+          const s = states.get(doc.uri.toString());
+          const md = s && hoverFor(s.results, pos.line + 1, doc.uri.toString());
+          return md ? new vscode.Hover(md, doc.lineAt(pos.line).range) : undefined;
+        },
+      },
+    ),
     vscode.commands.registerCommand('liverun.menu', menu),
     vscode.commands.registerCommand('liverun.runNow', runNowActive),
     vscode.window.onDidChangeTextEditorVisibleRanges((e) => {
