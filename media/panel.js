@@ -138,6 +138,7 @@
       lineHeight = m.lineHeight;
       root.style.setProperty('--line', m.lineHeight + 'px');
       root.style.setProperty('--code-size', m.fontSize + 'px');
+      root.style.setProperty('--offset', (m.offset || 0) + 'px');
       fileEl.textContent = m.file;
       render();
     } else if (m.type === 'scroll') {

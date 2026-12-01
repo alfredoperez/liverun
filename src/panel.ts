@@ -4,6 +4,9 @@ import * as vscode from 'vscode';
 import { type PanelRow, editorLineHeight, panelRows } from './panelModel';
 import type { Results } from './runner';
 
+/** Height of VS Code's breadcrumb bar above the editor's first line. */
+const BREADCRUMB_HEIGHT = 22;
+
 /**
  * The side panel (Panel board): a webview beside the editor with one row per source line that
  * has a value, lined up with the editor and scrolled with it. The webview is plain HTML/CSS/JS
@@ -11,7 +14,7 @@ import type { Results } from './runner';
  */
 
 type ToWebview =
-  | { type: 'rows'; file: string; rows: PanelRow[]; stale: boolean; lineHeight: number; fontSize: number }
+  | { type: 'rows'; file: string; rows: PanelRow[]; stale: boolean; lineHeight: number; fontSize: number; offset: number }
   | { type: 'scroll'; top: number }
   | { type: 'focus'; line: number };
 
@@ -80,6 +83,8 @@ export class SidePanel implements vscode.Disposable {
       stale,
       fontSize,
       lineHeight: editorLineHeight(fontSize, editor.get<number>('lineHeight', 0), process.platform),
+      // The editor's first line sits under its breadcrumb bar when that is on; rows start level with it.
+      offset: vscode.workspace.getConfiguration('breadcrumbs').get<boolean>('enabled', true) ? BREADCRUMB_HEIGHT : 0,
     };
     this.post(this.last);
   }
@@ -132,10 +137,9 @@ export class SidePanel implements vscode.Disposable {
 <title>LiveRun</title>
 </head>
 <body>
-<header class="bar">
-  <span class="title">LIVERUN · OUTPUT</span>
-  <span class="tools"><span class="file" id="file"></span><span class="sync">synced with editor</span><button id="collapse" type="button" title="Collapse all" aria-label="Collapse all">⊟</button></span>
-</header>
+<div class="bar">
+  <span class="tools"><span class="file" id="file"></span><button id="collapse" type="button" title="Collapse all" aria-label="Collapse all">⊟</button></span>
+</div>
 <main id="viewport"><div id="rows" role="tree" aria-label="Values by line"></div><p id="empty" class="empty" hidden>No values yet. Values from top-level expressions, console.log and //? lines show up here.</p></main>
 <script nonce="${nonce}" src="${js}"></script>
 </body>

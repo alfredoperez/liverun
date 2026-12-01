@@ -16,24 +16,24 @@ body {
   font-family: var(--vscode-font-family);
   font-size: var(--vscode-font-size);
 }
+/* A small floating corner, so it never pushes the rows off their editor lines. */
 .bar {
-  position: sticky;
-  top: 0;
+  position: fixed;
+  top: 4px;
+  right: 8px;
   z-index: 2;
-  height: 28px;
+  height: 22px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 8px 0 14px;
+  padding: 0 2px 0 8px;
   font-size: 11px;
-  background: var(--vscode-sideBar-background, var(--vscode-editor-background));
-  border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent));
+  border-radius: 4px;
+  background: var(--vscode-editor-background);
+  opacity: 0.85;
 }
-.title { font-weight: 600; letter-spacing: 0.04em; white-space: nowrap; }
+.bar:hover { opacity: 1; }
 .tools { display: flex; align-items: center; gap: 10px; color: var(--vscode-descriptionForeground); min-width: 0; }
 .file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sync { white-space: nowrap; }
 .file:empty { display: none; }
 #collapse {
   width: 22px;
@@ -51,7 +51,7 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 
 #viewport {
   position: absolute;
-  inset: 28px 0 0 0;
+  inset: var(--offset, 0px) 0 0 0;
   overflow: hidden;
   font-family: var(--vscode-editor-font-family);
   font-size: var(--code-size);
