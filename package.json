@@ -2,7 +2,7 @@
   "name": "liverun",
   "displayName": "LiveRun: TypeScript playground with inline values",
   "description": "Runs your TypeScript file as you type and shows values inline: top-level expressions, console.log, //? and /*?*/ markers.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "alfredoperez",
   "license": "MIT",
   "repository": {
@@ -36,6 +36,18 @@
       {
         "command": "liverun.newScratch",
         "title": "LiveRun: new scratch file"
+      },
+      {
+        "command": "liverun.togglePanel",
+        "title": "LiveRun: toggle side panel"
+      },
+      {
+        "command": "liverun.openPanel",
+        "title": "LiveRun: open side panel"
+      },
+      {
+        "command": "liverun.copyValue",
+        "title": "LiveRun: copy value"
       }
     ],
     "configuration": {
@@ -59,8 +71,21 @@
           "type": "string",
           "default": "",
           "description": "Path to the node binary that runs katas (needs native type stripping, v22.18+). Empty: /opt/homebrew/bin/node if it exists, else the node on PATH."
+        },
+        "liverun.sidePanel": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open the LiveRun side panel beside the editor when LiveRun turns on. LiveRun: toggle side panel shows or hides it for the session."
         }
       }
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "liverun.copyValue",
+          "when": "false"
+        }
+      ]
     }
   },
   "scripts": {

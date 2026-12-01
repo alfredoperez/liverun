@@ -1,0 +1,124 @@
+/* LiveRun side panel. Theme colours only, so light and dark both work. */
+:root {
+  --line: 20px;
+  --code-size: 13px;
+  --pass: var(--vscode-testing-iconPassed, #1f883d);
+  --fail: var(--vscode-testing-iconFailed, #c62828);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--vscode-editor-background);
+  color: var(--vscode-editor-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+}
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 8px 0 14px;
+  font-size: 11px;
+  background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+  border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent));
+}
+.title { font-weight: 600; letter-spacing: 0.04em; white-space: nowrap; }
+.tools { display: flex; align-items: center; gap: 10px; color: var(--vscode-descriptionForeground); min-width: 0; }
+.file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync { white-space: nowrap; }
+.file:empty { display: none; }
+#collapse {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+#collapse:hover { background: var(--vscode-toolbar-hoverBackground); }
+button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+
+#viewport {
+  position: absolute;
+  inset: 28px 0 0 0;
+  overflow: hidden;
+  font-family: var(--vscode-editor-font-family);
+  font-size: var(--code-size);
+  line-height: var(--line);
+}
+#rows { position: relative; will-change: transform; }
+#rows.stale { opacity: 0.45; }
+.empty { margin: 16px 14px; color: var(--vscode-descriptionForeground); font-family: var(--vscode-font-family); }
+
+.row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: flex-start;
+  padding: 0 12px 0 0;
+}
+.row.pass { background: color-mix(in srgb, var(--pass) 7%, transparent); }
+.row.fail { background: color-mix(in srgb, var(--fail) 7%, transparent); }
+.row.flash { animation: flash 1s ease-out; }
+@keyframes flash { from { background: var(--vscode-editor-findMatchHighlightBackground); } }
+@media (prefers-reduced-motion: reduce) { .row.flash { animation: none; } }
+
+.gutter { display: flex; align-items: center; gap: 8px; flex-shrink: 0; height: var(--line); padding-left: 8px; }
+.ln {
+  width: 34px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--vscode-editorLineNumber-foreground);
+  font: inherit;
+  text-align: right;
+  cursor: pointer;
+}
+.ln:hover { color: var(--vscode-editorLineNumber-activeForeground); text-decoration: underline; }
+.dot { width: 8px; height: 8px; border-radius: 4px; flex-shrink: 0; }
+.pass .dot { background: var(--pass); }
+.fail .dot { background: var(--fail); }
+.error .dot { background: var(--vscode-errorForeground); }
+
+.body { min-width: 0; flex: 1; padding-left: 4px; }
+.head { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; min-height: var(--line); }
+.head > * { flex-shrink: 0; }
+.head > .preview { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.twisty {
+  width: 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vscode-icon-foreground, var(--vscode-descriptionForeground));
+  font: inherit;
+  cursor: pointer;
+}
+.twisty.spacer { display: inline-block; }
+.key { color: var(--vscode-debugTokenExpression-name, var(--vscode-symbolIcon-propertyForeground)); }
+.key::after { content: ':'; color: var(--vscode-descriptionForeground); }
+.mark { margin-right: -2px; }
+.want .mark { color: var(--vscode-descriptionForeground); }
+.preview, .hits, .more { color: var(--vscode-descriptionForeground); }
+.hits { font-size: 0.85em; }
+.clickable { cursor: pointer; }
+.v.meta { font-weight: 600; }
+.v.str { color: var(--vscode-debugTokenExpression-string); }
+.v.num { color: var(--vscode-debugTokenExpression-number); }
+.v.bool { color: var(--vscode-debugTokenExpression-boolean); }
+.v.nil, .v.fn { color: var(--vscode-debugTokenExpression-value, var(--vscode-descriptionForeground)); }
+.v.circular { color: var(--vscode-charts-purple); }
+.v.error { color: var(--vscode-errorForeground); }
+.v.more { color: var(--vscode-descriptionForeground); font-style: italic; }
+.row.error .v.error { white-space: normal; }

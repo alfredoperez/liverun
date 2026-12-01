@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { lineCheck } from './checks';
 import { Decorations } from './decorations';
-import { COPY_COMMAND, type CopyWhat, valueText } from './hover';
+import { COPY_COMMAND, type CopyWhat, PANEL_COMMAND, valueText } from './hover';
+import { SidePanel } from './panel';
 import { type Results, type RunOutcome, Runner, TIMEOUT_MS, resolveNodePath, valueLineCount } from './runner';
 import { inScope as scopeAllows } from './scope';
 
@@ -58,6 +59,11 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const config = () => vscode.workspace.getConfiguration('liverun');
 
+  /** The side panel opens with LiveRun while this is true; closing it by hand sets it false for the session. */
+  let panelWanted = config().get<boolean>('sidePanel', true);
+  const panel = new SidePanel(context.extensionUri, () => (panelWanted = false));
+  context.subscriptions.push(panel);
+
   const inScope = (doc: vscode.TextDocument | undefined): doc is vscode.TextDocument => {
     if (!doc) return false;
     const key = doc.uri.toString();
@@ -88,12 +94,17 @@ export function activate(context: vscode.ExtensionContext): void {
       if (s) decorations.render(editor, s);
       else decorations.clear(editor);
     }
-    const doc = vscode.window.activeTextEditor?.document;
+    const active = vscode.window.activeTextEditor;
+    const doc = active?.document;
     if (!inScope(doc)) {
       item.hide();
       return;
     }
     const s = enabled ? states.get(doc.uri.toString()) : undefined;
+    if (panel.isOpen && enabled) {
+      panel.show(doc.uri, s?.results ?? new Map(), s?.stale ?? false);
+      panel.scrollTo(active!.visibleRanges[0]?.start.line ?? 0);
+    }
     const view = statusView(enabled, s?.status ?? { kind: 'idle' });
     item.text = view.text;
     item.tooltip = view.tooltip;
@@ -134,6 +145,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const runActive = (): void => {
     const doc = vscode.window.activeTextEditor?.document;
+    if (enabled && panelWanted && !panel.isOpen && inScope(doc)) panel.open();
     render();
     if (enabled && inScope(doc)) schedule(doc, 0);
   };
@@ -143,6 +155,7 @@ export function activate(context: vscode.ExtensionContext): void {
     timer = undefined;
     await runner.stop();
     states.clear();
+    panel.close();
     render();
   };
 
@@ -192,6 +205,26 @@ export function activate(context: vscode.ExtensionContext): void {
       await vscode.env.clipboard.writeText(text);
       void vscode.window.setStatusBarMessage(`LiveRun: copied line ${line}`, 2000);
     }),
+    vscode.commands.registerCommand('liverun.togglePanel', () => {
+      if (panel.isOpen) {
+        panelWanted = false;
+        panel.close();
+        return;
+      }
+      panelWanted = true;
+      panel.open();
+      render();
+    }),
+    vscode.commands.registerCommand(PANEL_COMMAND, (_uri?: string, line?: number) => {
+      panelWanted = true;
+      panel.open();
+      render();
+      if (typeof line === 'number') panel.focus(line);
+    }),
+    vscode.window.onDidChangeTextEditorVisibleRanges((e) => {
+      if (!panel.isOpen || e.textEditor !== vscode.window.activeTextEditor) return;
+      panel.scrollTo(e.visibleRanges[0]?.start.line ?? 0);
+    }),
     vscode.window.onDidChangeActiveTextEditor(runActive),
     vscode.window.onDidChangeVisibleTextEditors(render),
     vscode.workspace.onDidChangeTextDocument((e) => {
@@ -203,6 +236,10 @@ export function activate(context: vscode.ExtensionContext): void {
       scratch.delete(doc.uri.toString());
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('liverun.sidePanel')) {
+        panelWanted = config().get<boolean>('sidePanel', true);
+        if (!panelWanted) panel.close();
+      }
       if (e.affectsConfiguration('liverun')) runActive();
     }),
     {
